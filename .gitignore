@@ -1,0 +1,31 @@
+# 构建目录与编译产物（兼容 build/ 与 build-arm64/）
+/build/
+/build-*/
+*.o
+*.d
+*.a
+*.so
+*.so.*
+
+# 运行时模拟文件、日志与 OTA 临时文件
+serial_file
+test_dev_file
+gateway_serial
+*.log
+*.update
+*.old
+smart_gateway_bug.txt
+
+# IDE 与语言服务本地缓存
+.vscode/
+.cache/
+compile_commands.json
+
+# 外部压缩包与可选本地 sysroot（不入库）
+*.tar.gz
+*.tar.xz
+*.zip
+*.deb
+/sysroot/
+
+/tests

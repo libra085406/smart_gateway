@@ -1,0 +1,18 @@
+[Unit]
+Description=SmartGateway IoT Service (ARM64)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=forking
+# 每次启动前自动检测是否有校验通过的新固件：先备份旧版，再原子替换新版并加执行权限
+ExecStartPre=/bin/sh -c 'if [ -f /tmp/gateway.update ]; then [ -f /usr/local/bin/gateway ] && mv -f /usr/local/bin/gateway /usr/local/bin/gateway.old; mv -f /tmp/gateway.update /usr/local/bin/gateway && chmod +x /usr/local/bin/gateway; fi'
+ExecStart=/usr/local/bin/gateway daemon
+# 停止服务时先向 daemon 主进程发 SIGTERM，让它按逻辑依次优雅关闭 app 和 ota 子进程
+KillMode=mixed
+TimeoutStopSec=10
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
