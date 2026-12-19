@@ -1,266 +1,240 @@
-# SmartGateway —— 嵌入式 Linux 智能物联网网关
+<div align="center">
 
-![Language](https://img.shields.io/badge/Language-C11%20%2F%20POSIX-blue)
-![Platform](https://img.shields.io/badge/Target-NanoPi%20R76S%20(RK3576%20ARM64)-green)
-![OS](https://img.shields.io/badge/OS-Debian%2013%20Trixie%20Core-orange)
-![Protocol](https://img.shields.io/badge/Protocol-MQTT%20%7C%20BLE%20Mesh%20%7C%20HTTP%20OTA-purple)
+# SmartGateway
 
-一个用纯 C 语言和 Linux POSIX 标准编写的嵌入式物联网网关。你可以把它理解成家里常见的**“小米多模网关 / 涂鸦网关”的开源硬核版**：运行在 NanoPi R76S（嵌入式 Linux）上，一边连着局域网/云端服务器，一边通过串口连着底层单片机设备，负责把两边的消息互相翻译、安全转发，并支持远程一键在线升级（OTA）。
+**面向边缘节点的高可靠多协议物联网网关 & 端云一体化 OTA 发布中心**
 
----
+![Language](https://img.shields.io/badge/Language-C11%20%2F%20POSIX-2563EB?style=flat-square)
+![Target](https://img.shields.io/badge/Target-NanoPi%20R76S%20%28RK3576%20ARM64%29-10B981?style=flat-square)
+![OS](https://img.shields.io/badge/OS-Debian%2013%20Trixie-F59E0B?style=flat-square)
+![Protocol](https://img.shields.io/badge/Protocol-MQTT%20%7C%20BLE%20Mesh%20%7C%20HTTP%20OTA-8B5CF6?style=flat-square)
+![Console](https://img.shields.io/badge/OTA%20Console-Python%203%20Zero--Dep-06B6D4?style=flat-square)
 
-## 1. 设计初衷：为什么要做这个网关？
+[核心特性](#-核心工程特性) · [系统架构](#-系统架构与数据流) · [目录分层](#-工程目录与五层分层) · [协议规范](#-通信协议与数据形态) · [快速上手](#-快速上手) · [OTA 控制台](#-配套-ota-发布控制台)
 
-现实中的智能家居（比如纽扣电池供电的温湿度计、无线开关、STM32 控制的继电器）通常**不能直接连 Wi-Fi**：
-
-1. **省电与省钱**：Wi-Fi 功耗太高，电池撑不过几天；而蓝牙 Mesh / 串口这类短距通信芯片便宜又省电。
-2. **不拖垮路由器**：家里几十个底层设备如果全连路由器会卡顿掉线；把它们全部汇总到**一台插电的 Linux 网关**上，路由器眼里只多了 1 个设备。
-3. **为什么要跑在嵌入式 Linux 上（而不是单片机裸机/RTOS）？**
-   * **进程隔离更稳**：把“业务收发”和“在线升级”拆成独立进程，哪怕业务代码收到乱码崩了，守护进程 3 秒内自动把它拉活，不影响 SSH 运维和远程升级。
-   * **“一切皆文件”好调试**：在 Linux 里，插上 USB 转 TTL 串口是文件（`/dev/ttyUSB0`），电脑上的普通测试文件也是文件（`/tmp/gateway_serial`）。同一套代码用 `open / read / write` 读写，**手头没硬件也能在电脑上跑通全流程**。
-   * **轻量级应用 OTA**：不用重刷几个 G 的系统镜像，只通过 HTTP 下载几十 KB 的新 `gateway` 程序，核对 SHA1 指纹无误后自动替换重启。
+</div>
 
 ---
 
-## 2. 它是怎么工作的？（30 秒看懂）
+## 项目简介
 
-整个程序编译出来只有一个可执行文件 `gateway`，但跑起来之后，它会根据不同参数化身成**三个配合干活的角色**，就像一家快递中转站：
+**SmartGateway** 是一套运行在 ARM64 边缘设备（NanoPi R76S）上的轻量级物联网网关解决方案。它位于局域网/云端服务与底层低功耗终端（STM32 + BLE Mesh 节点）之间，负责将不具备直连 IP 网络能力的终端设备接入 MQTT 消息总线，实现**高并发双向协议路由**、**多进程故障自愈**以及**全链路应用层 OTA 在线升级**。
 
-| 角色 | 启动命令（以 R76S 为例） | 大白话职责 |
+> **设计动机**：在智能家居与工业边缘场景中，末端传感器与控制器受限于功耗与成本，通常采用蓝牙 Mesh 或串口通信而非 Wi-Fi。通过边缘网关收敛所有底层终端，既能大幅降低终端功耗与路由器负载，又能借助操作系统的进程隔离与文件系统抽象，获得远高于纯 MCU 方案的稳定性与可运维性。
+
+---
+
+## 核心工程特性
+
+| 维度 | 核心设计 | 解决的工程问题 |
 | :--- | :--- | :--- |
-| **保姆（守护进程）** | `./build/arm64/gateway daemon` | 躲在后台不干具体业务，每 3 秒查一次岗，发现“翻译官”或“升级员”挂了就立刻拉起来 |
-| **翻译官（业务进程）** | `./build/arm64/gateway app` | 核心主力：一头连着 MQTT 服务器收发 JSON，另一头盯着串口读写二进制数据，负责双向翻译 |
-| **升级员（OTA 进程）** | `./build/arm64/gateway ota` | 定期去 HTTP 升级服务器查有没有新版本；发现新版就下载并校验 SHA1，坏包直接删掉 |
-
-### 一条数据是怎么流转的？
-
-假设你在电脑上发一条 MQTT 指令，想给编号为 `0088` 的 STM32 发送字符 `"ABC"`（十六进制 `41 42 43`）：
-
-* **下行（电脑控制设备）**：
-  1. 电脑通过 MQTT 发送人类可读的 JSON：`{"conn_type":1,"id":"0088","msg":"414243"}`
-  2. **`mqtt_client`** 收到消息后，交给 **`msg_codec`** 压缩成 8 字节内部格式：`01 02 03 00 88 41 42 43`
-  3. 数据先丢进 **下行双缓冲（`double_buf`）** 排队，防止网速太快把慢速串口冲垮
-  4. **线程池（`thread_pool`）** 里的工人取出数据，严格限速（两次发送间隔 ≥ 200 ms），调用 **`ble_mesh`** 套上蓝牙模块认的帧头帧尾：`AT+MESH\0` + `00 88` + `41 42 43` + `\r\n`
-  5. 最后通过 **`serial_port`** 写进 `/dev/ttyUSB0`，发给蓝牙模块或直连的 STM32。
-
-* **上行（设备上报电脑）**：
-  把上面 5 步完全倒过来——串口读线程收到 `F1 DD ...` 原始字节流 → `ble_mesh` 处理粘包/半包拆出有效数据 → 进上行双缓冲 → 线程池工人调用 `msg_codec` 转回 JSON → `mqtt_client` 推送到 `gateway_to_remote` 主题。
+| **进程级高可用** | `daemon` / `app` / `ota` 三进程独立运行，`fork + execv + waitpid` 3 秒巡检保活 | 隔离业务与升级通道；异常崩溃自动拉起，不拖垮运维与远程升级 |
+| **异步并发管道** | 上下行独立双缓冲队列（读写双锁隔离）+ POSIX 消息队列线程池 + 毒丸安全退出 | 削峰填谷，解耦高速 MQTT 网络收发与慢速串口写入（严格 200 ms 限速） |
+| **通用设备抽象** | 基于 POSIX 文件接口与 `isatty()` 自适应检测，串口驱动仅依赖 `fd` 解耦 | 无硬件时可用普通文件模拟全链路联调，插上 `/dev/ttyUSB0` 即可无缝切换真机 |
+| **端云安全 OTA** | 客户端 `libcurl` + OpenSSL EVP SHA1 校验；配套零依赖 Web 发布控制台 | 支持 ARM64 ELF 架构强校验、503 紧急熔断、SHA1 篡改演练、断点续传与原子回滚 |
+| **现代构建与部署** | `Makefile` 原生支持 `x86_64` / `arm64` 架构隔离构建 + `systemd` 原子换包 | 开发机一键交叉编译推送，服务重启前自动备份旧版并平滑切换新固件 |
 
 ---
 
-## 3. 逻辑架构与代码分层
+## 系统架构与数据流
 
-### 3.1 系统整体拓扑
+### 1. 总体拓扑架构
 
-```text
-+-----------------------------------------------------------------------+
-|                       Debian 13 主机 (局域网服务端)                      |
-|  +-----------------------+          +------------------------------+  |
-|  |  Mosquitto Broker     |          |  OTA 控制台 (ota_server.py)   |  |
-|  |  TCP :1883            |          |  HTTP :8080                  |  |
-|  |  - gateway_to_remote  |          |  - /fileinfo.json            |  |
-|  |  - remote_to_gateway  |          |  - /download/gateway         |  |
-|  +-----------+-----------+          +--------------+---------------+  |
-+--------------|-------------------------------------|------------------+
-               | TCP / MQTT                          | HTTP / GET
-===============|============= 局域网 (LAN) ===========|==================
-               |                                     |
-+--------------|-------------------------------------|------------------+
-|  NanoPi R76S (RK3576, Debian 13 Trixie Core ARM64) |                  |
-|                                                    |                  |
-|  [gateway daemon] (后台守护进程: fork/execv/waitpid 3s 巡检保活)         |
-|       |                                            |                  |
-|       +---> [gateway app]                          +---> [gateway ota]|
-|       |      ├─ 串口读线程 (read -> ble_mesh 拆包)         ├─ HTTP 查版本|
-|       |      ├─ 上行双缓冲 (double_buf + mutex)           ├─ 下载固件包  |
-|       |      ├─ 下行双缓冲 (double_buf + mutex)           └─ SHA1 校验  |
-|       |      ├─ 线程池 (pthread x5 + POSIX mqueue)                    |
-|       |      └─ MQTT 客户端 (Paho 异步回调)                            |
-|       |                                                               |
-|       +====== /dev/ttyUSB0 (USB-TTL, 115200 8N1 Raw) =================+
-+------------------------------------|----------------------------------+
-                                     | UART (或经 JDY-24M 无线透传)
-                       +-------------+-------------+
-                       | STM32F103C8T6 节点 (0088) |
-                       +---------------------------+
+```mermaid
+flowchart LR
+    subgraph Host["局域网服务端 (Debian 13 Host)"]
+        MQTT["Mosquitto Broker<br/>TCP :1883"]
+        OTA_WEB["OTA Web 控制台 (ota_server.py)<br/>HTTP :8080 · ELF校验 · 熔断 · 回滚"]
+    end
+
+    subgraph Edge["边缘网关 (NanoPi R76S · ARM64)"]
+        DM["gateway daemon<br/>后台守护 · 3s 巡检保活"]
+        subgraph APP["gateway app (核心路由进程)"]
+            MC["mqtt_client<br/>Paho 异步回调"]
+            CODEC["msg_codec<br/>JSON ↔ 内部二进制"]
+            BUF["双缓冲队列 + 线程池<br/>double_buf & mqueue"]
+            BLE["ble_mesh + serial_port<br/>滑窗拆包 · 200ms 限速"]
+            MC <--> CODEC <--> BUF <--> BLE
+        end
+        OTA["gateway ota<br/>版本比对 · libcurl · SHA1"]
+        DM -. "fork / waitpid" .-> APP
+        DM -. "fork / waitpid" .-> OTA
+    end
+
+    subgraph Node["下游终端"]
+        MCU["STM32F103C8T6<br/>+ JDY-24M (BLE Mesh)"]
+    end
+
+    MQTT <== "MQTT JSON" ==> MC
+    OTA_WEB <== "HTTP GET / Range" ==> OTA
+    BLE <== "/dev/ttyUSB0 (115200 Raw)" ==> MCU
 ```
 
-### 3.2 为什么拆成 5 层目录？（谁调谁一目了然）
+### 2. 三进程职责划分
 
-所有代码从底层工具到顶层入口自底向上分层，**上层调下层，下层不依赖上层**，函数前缀与文件名严格一致：
+项目编译为单一可执行文件 `gateway`，运行时通过子命令分化为三个协作进程：
+
+* **`gateway daemon`**（守护进程）：后台化运行并重定向日志至 `/tmp/gateway.log`，通过 `/proc/self/exe` 定位自身路径，每 3 秒非阻塞巡检并保活 `app` 与 `ota` 子进程。
+* **`gateway app`**（业务进程）：常驻维护北向 MQTT 连接与南向串口读线程，完成协议转换、粘包/半包重组与异步限速转发。
+* **`gateway ota`**（升级进程）：定时向服务端拉取版本元数据，发现高版本时流式下载固件并执行 SHA1 完整性校验，校验失败自动删除损坏包。
+
+---
+
+## 工程目录与五层分层
+
+源码采用**自底向上单向依赖**的五层架构，所有模块函数前缀与文件名严格一致，便于阅读与二次扩展：
 
 ```text
 smart_gateway/
 ├── src/
-│   ├── main.c                  # [总入口] 解析命令参数 (app / daemon / ota / ota-once / version)
-│   ├── config.h                # [配置中心] 集中管理版本号、IP、串口路径、模拟/真机开关
-│   ├── base/                   # [L1 基础零件层] 纯通用并发工具，换任何项目都能直接复用
-│   │   ├── utils.c / .h        #   单调毫秒时钟、字节数组 ↔ 十六进制字符串互转
-│   │   ├── double_buf.c / .h   #   双缓冲队列（读写双锁隔离，空时切索引）
-│   │   └── thread_pool.c / .h  #   基于 POSIX 消息队列的线程池（支持毒丸任务安全退出）
-│   ├── comm/                   # [L2 通信协议层] 只管“怎么翻译”和“怎么收发”，不管业务调度
-│   │   ├── msg_codec.c / .h    #   内部二进制帧 ↔ JSON 双向编解码
-│   │   ├── serial_port.c / .h  #   Linux termios 串口参数配置（仅依赖文件描述符 fd）
-│   │   ├── ble_mesh.c / .h     #   JDY-24M AT 握手、帧封包、滑窗粘包/半包重组（兼容无硬件模拟）
-│   │   └── mqtt_client.c / .h  #   Paho MQTT 连接、订阅、发布与异步收包回调
-│   ├── gateway/                # [L3 核心业务层] 把 L1 和 L2 组装成完整数据管道
-│   │   ├── device_bridge.c / .h#   串接串口读线程、双缓冲、线程池限速下发与 MQTT 回调
-│   │   └── gateway_app.c / .h  #   app 子进程外壳：注册退出信号、启停桥接器
-│   ├── ota/                    # [L4 在线升级层] 独立升级引擎
-│   │   ├── http_client.c / .h  #   libcurl HTTP GET 与流式下载（自动拦截 4xx/5xx 异常）
-│   │   └── ota_manager.c / .h  #   三段版本比对、OpenSSL EVP SHA1 校验与每日巡检循环
-│   └── daemon/                 # [L5 进程守护层] 后台高可用保姆
-│       ├── subproc.c / .h      #   通过 /proc/self/exe 拉起子进程、waitpid 回收与异常计数
-│       └── daemon_main.c / .h  #   daemon() 后台化、日志重定向到文件、3 秒定时巡检
-├── thirdparty/                 # 第三方源码（cJSON、rxi/log.c）
-├── tests/                      # 各底层模块的独立单元测试
+│   ├── main.c                     # 统一入口（分发 app / daemon / ota / ota-once / version）
+│   ├── config.h                   # 全局配置中心（版本号、服务端 IP、设备路径、特性开关）
+│   ├── base/                      # [L1 基础并发层] 与业务解耦的通用基础设施
+│   │   ├── utils.c / .h           #   CLOCK_MONOTONIC 单调时钟、字节数组 ↔ Hex 互转
+│   │   ├── double_buf.c / .h      #   双缓冲队列（读写独立互斥锁 + 空时零拷贝切索引）
+│   │   └── thread_pool.c / .h     #   POSIX mqueue 任务队列 + pthread 工作线程池
+│   ├── comm/                      # [L2 通信协议层] 纯协议编解码与底层 I/O 封装
+│   │   ├── msg_codec.c / .h       #   内部二进制帧 ↔ JSON 双向编解码
+│   │   ├── serial_port.c / .h     #   termios 串口底层配置（仅依赖文件描述符 fd）
+│   │   ├── ble_mesh.c / .h        #   JDY-24M AT 初始化、封包与滑窗拆包（支持无硬件模拟）
+│   │   └── mqtt_client.c / .h     #   Paho MQTT 客户端封装、异步回调与安全字符串补齐
+│   ├── gateway/                   # [L3 核心业务层] 编排 L1 与 L2 的消息路由引擎
+│   │   ├── device_bridge.c / .h   #   串口读线程、上下行双缓冲桥接与 200ms 写限速锁
+│   │   └── gateway_app.c / .h     #   app 进程主循环与 SIGINT/SIGTERM 优雅退出
+│   ├── ota/                       # [L4 在线升级层] 远程版本检测与安全校验
+│   │   ├── http_client.c / .h     #   libcurl HTTP GET 与流式下载（严格拦截 4xx/5xx）
+│   │   └── ota_manager.c / .h     #   三段版本比对、OpenSSL EVP SHA1 校验与定时巡检
+│   └── daemon/                    # [L5 进程守护层] 多进程生命周期管理
+│       ├── subproc.c / .h         #   子进程拉起、状态回收与异常退出计数
+│       └── daemon_main.c / .h     #   daemon() 后台化、stdio 重定向与定时巡检
+├── ota_server/                    # 配套局域网 OTA Web 发布控制台（纯 Python 3 零依赖）
+│   ├── ota_server.py              #   Web UI、ARM64 ELF 校验、熔断开关、故障演练与回滚
+│   └── start.sh                   #   一键启动脚本（默认端口 8080）
 ├── deploy/
-│   └── smart-gateway.service   # Debian 13 systemd 开机自启与 OTA 原子替换配置
-├── build/                      # 自动生成的编译产物（按架构隔离，不入 Git 库）
-│   ├── x86_64/                 #   Debian 本机模拟产物 (gateway)
-│   └── arm64/                  #   NanoPi R76S 真机产物 (gateway)
-├── Makefile                    # 一键原生编译 / ARM64 交叉编译 / 部署脚本
-└── README.md
+│   └── smart-gateway.service      # Debian 13 systemd 服务单元（支持重启前原子换包）
+├── thirdparty/                    # 第三方源码库（cJSON、rxi/log.c）
+├── tests/                         # 各模块独立单元测试
+├── build/                         # 构建输出目录（自动按 build/x86_64 与 build/arm64 隔离）
+└── Makefile                       # 原生编译 / ARM64 交叉编译 / 一键部署脚本
 ```
 
 ---
 
-## 4. 硬件环境与三种玩法
+## 通信协议与数据形态
 
-本项目不需要一开始就买齐全部硬件，支持从“纯软件模拟”平滑过渡到“真机无线”：
+以下行控制为例——向地址为 `0088` 的节点发送负载 `"ABC"`（Hex `414243`），数据在链路中经历三次形态转换（上行上报为完全逆过程）：
 
-| 运行模式 | 需要准备什么 | `src/config.h` 关键配置 | 适用阶段 |
-| :--- | :--- | :--- | :--- |
-| **模式 1：纯软件无硬件模拟** | 仅一台 Debian 电脑 | `GW_DEVICE_FILE "/tmp/gateway_serial"`<br>`GW_ENABLE_BLE_AT_INIT 0` | 刚拉下代码，验证收发、拆包、MQTT 与 OTA 逻辑 |
-| **模式 2：USB-TTL 直连 STM32** | R76S + USB 转 TTL + STM32 核心板 | `GW_DEVICE_FILE "/dev/ttyUSB0"`<br>`GW_ENABLE_BLE_AT_INIT 0` | 跳过蓝牙，验证真实 Linux 串口硬件与单片机双向通信 |
-| **模式 3：双 JDY-24M 蓝牙 Mesh** | R76S + USB 转 TTL + 2 块 JDY-24M + STM32 | `GW_DEVICE_FILE "/dev/ttyUSB0"`<br>`GW_ENABLE_BLE_AT_INIT 1` | 完整无线 Mesh 组网部署（`NETID=1234`，网关 `0102`，节点 `0088`） |
-
-> **硬件接线提醒**：USB 转 TTL 与 JDY-24M / STM32 连接时务必使用 **3.3V** 电平，串口信号交叉连接（`TXD ↔ RXD`、`RXD ↔ TXD`）并确保两板共地（`GND ↔ GND`）。
-
----
-
-## 5. 通信协议速查表
-
-| 协议层级 | 字节 / 字段结构 | 示例 |
+| 协议层级 | 帧结构 | 实际数据示例 |
 | :--- | :--- | :--- |
-| **MQTT JSON（外部可读）** | `conn_type`(1=蓝牙) + Hex 格式的 `id` 与 `msg` | `{"conn_type":1,"id":"0088","msg":"414243"}` |
-| **网关内部二进制（中转）** | `[类型 1B][ID长 1B][消息长 1B][ID][消息]` | `01 02 03 00 88 41 42 43` |
-| **JDY-24M 下行串口帧** | `"AT+MESH\0"(8B)` + `目标地址(2B)` + `消息(≤12B)` + `"\r\n"` | `41 54 2B 4D 45 53 48 00 00 88 41 42 43 0D 0A` |
-| **JDY-24M 上行串口帧** | `F1 DD` + `后续长度(1B)` + `源地址(2B)` + `目标地址(2B)` + `消息` | `F1 DD 07 00 88 FF FF 41 42 43` |
-| **OTA 版本描述 JSON** | `major` / `minor` / `patch` 整数 + 40 位小写 `sha1` | `{"major":3,"minor":0,"patch":1,"sha1":"a1b2..."}` |
+| **1. 北向 MQTT JSON** | `conn_type` (1=BLE) + Hex 格式的 `id` 与 `msg` | `{"conn_type":1,"id":"0088","msg":"414243"}` |
+| **2. 网关内部二进制** | `[type 1B][id_len 1B][msg_len 1B][id][msg]` | `01 02 03 00 88 41 42 43` |
+| **3. 南向下行串口帧** | `"AT+MESH\0"(8B)` + `dst(2B)` + `msg(≤12B)` + `"\r\n"` | `41 54 2B 4D 45 53 48 00 00 88 41 42 43 0D 0A` |
+| **4. 南向上行串口帧** | `F1 DD` + `len(1B)` + `src(2B)` + `dst(2B)` + `msg` | `F1 DD 07 00 88 FF FF 41 42 43` |
+| **OTA 元数据 JSON** | `major` / `minor` / `patch` + 40 位小写 `sha1` | `{"major":3,"minor":0,"patch":1,"sha1":"a1b2..."}` |
 
 ---
 
-## 6. 手把手快速开始
+## 运行模式与硬件适配
 
-### 6.1 安装依赖
+通过修改 `src/config.h` 中的设备路径与初始化开关，支持从纯软件验证平滑过渡到真实硬件部署：
 
-**1. 原生编译依赖（Debian 13 电脑或 NanoPi R76S 均适用）：**
+| 模式 | 所需环境 | `src/config.h` 配置 | 适用场景 |
+| :--- | :--- | :--- | :--- |
+| **无硬件模拟** | 仅一台 Debian 开发机 | `GW_DEVICE_FILE "/tmp/gateway_serial"`<br>`GW_ENABLE_BLE_AT_INIT 0` | 离线验证收发管道、粘包重组、MQTT 与 OTA 闭环 |
+| **串口直连** | R76S + USB-TTL + STM32 | `GW_DEVICE_FILE "/dev/ttyUSB0"`<br>`GW_ENABLE_BLE_AT_INIT 0` | 跳过蓝牙模块，直接验证真实 UART 与单片机交互 |
+| **BLE Mesh 组网** | R76S + USB-TTL + 2×JDY-24M + STM32 | `GW_DEVICE_FILE "/dev/ttyUSB0"`<br>`GW_ENABLE_BLE_AT_INIT 1` | 完整无线 Mesh 组网（默认 `NETID=1234`，网关 `0102`） |
+
+> 硬件接线注意：USB 转 TTL 连接 JDY-24M 或 STM32 时统一使用 **3.3V** 电平，串口遵循交叉连接（`TXD ↔ RXD`）并保持共地（`GND ↔ GND`）。
+
+---
+
+## 快速上手
+
+### 1. 安装依赖
 
 ```bash
+# 编译与运行核心依赖（Debian 13 主机或 NanoPi R76S 均适用）
 sudo apt update
 sudo apt install -y build-essential git libpaho-mqtt-dev libcurl4-openssl-dev libssl-dev
-```
 
-**2. 局域网服务端依赖（仅需在跑 MQTT Broker 的 Debian 电脑安装）：**
-
-```bash
+# 局域网服务端额外安装 Mosquitto Broker
 sudo apt install -y mosquitto mosquitto-clients
-```
 
-**3. 可选：在 Debian x86_64 电脑开启 ARM64 交叉编译（直接为 R76S 出包）：**
-
-```bash
-sudo dpkg --add-architecture arm64
-sudo apt update
+# 可选：在 Debian x86_64 开发机开启 ARM64 交叉编译（直接为 R76S 出包）
+sudo dpkg --add-architecture arm64 && sudo apt update
 sudo apt install -y gcc-aarch64-linux-gnu \
   libpaho-mqtt-dev:arm64 libcurl4-openssl-dev:arm64 libssl-dev:arm64
 ```
 
-### 6.2 拉取代码与编译
+### 2. 编译构建
 
 ```bash
 git clone [https://github.com/libra085406/smart_gateway.git](https://github.com/libra085406/smart_gateway.git)
 cd smart_gateway
 
-# 本机原生编译（Debian 产出 build/x86_64/gateway；R76S 产出 build/arm64/gateway）
+# 本机原生编译（自动输出至 build/x86_64/gateway 或 build/arm64/gateway）
 make
 ./build/x86_64/gateway version
 
-# 在 Debian 笔记本上直接交叉编译 R76S 的 ARM64 固件
+# 在 x86_64 开发机一键交叉编译 R76S ARM64 固件
 make arm64 && file build/arm64/gateway
 ```
 
-### 6.3 本机无硬件模拟联调（推荐新手先跑一遍）
+### 3. 本机无硬件模拟闭环验证
 
-1. 修改 `src/config.h`，把地址与设备路径改为本机模拟值后重新 `make`：
-   ```c
-   #define GW_MQTT_ADDRESS         "tcp://127.0.0.1:1883"
-   #define GW_DEVICE_FILE          "/tmp/gateway_serial"
-   #define GW_ENABLE_BLE_AT_INIT   0
-   #define GW_OTA_URL_FILEINFO     "[http://127.0.0.1:8080/fileinfo.json](http://127.0.0.1:8080/fileinfo.json)"
-   #define GW_OTA_URL_DOWNLOAD     "[http://127.0.0.1:8080/download/gateway](http://127.0.0.1:8080/download/gateway)"
-   ```
-2. **终端 1**：启动本地 MQTT 服务器：
-   ```bash
-   mosquitto -p 1883 -v
-   ```
-3. **终端 2**：订阅上行主题，等待查看网关上报的数据：
-   ```bash
-   mosquitto_sub -h 127.0.0.1 -p 1883 -t "gateway_to_remote" -v
-   ```
-4. **终端 3**：前台运行网关业务进程（`ble_mesh` 会自动识别普通文件并跳过串口硬件握手）：
-   ```bash
-   ./build/x86_64/gateway app
-   ```
-5. **终端 4**：模拟上下行双向发包：
-   ```bash
-   # ① 模拟底层设备发数据给网关 -> 终端 2 应立刻打印出 JSON
-   printf '\xf1\xdd\x07\x00\x88\xff\xff\x41\x42\x43' >> /tmp/gateway_serial
+将 `src/config.h` 中的地址指向 `127.0.0.1`、设备路径设为 `"/tmp/gateway_serial"` 后重新 `make`，依次在终端运行：
 
-   # ② 模拟云端下发指令给网关 -> 用 xxd 可看到文件末尾写入了 AT+MESH 帧
-   mosquitto_pub -h 127.0.0.1 -p 1883 -t "remote_to_gateway" \
-     -m '{"conn_type":1,"id":"0088","msg":"414243"}'
-   xxd /tmp/gateway_serial
-   ```
+```bash
+# 终端 1：启动本地 MQTT Broker
+mosquitto -p 1883 -v
 
-### 6.4 R76S 真机运行与局域网 OTA 升级
+# 终端 2：订阅网关上行主题
+mosquitto_sub -h 127.0.0.1 -p 1883 -t "gateway_to_remote" -v
 
-1. **确认串口权限**：把 USB 转 TTL 插入 R76S，确认生成 `/dev/ttyUSB0` 并给当前用户串口权限：
-   ```bash
-   ls -l /dev/ttyUSB*
-   sudo usermod -aG dialout $USER
-   ```
-2. **交叉编译并推送到 R76S**：在 Debian 上把 `src/config.h` 里的 MQTT 和 OTA 地址改为笔记本局域网 IP、设备路径改为 `"/dev/ttyUSB0"`，直接编译推送（或在 R76S 本机执行 `make`）：
-   ```bash
-   make deploy-arm64 PEER=root@<R76S_IP>
-   ```
-3. **在 R76S 上测试后台守护模式**：
-   ```bash
-   /usr/local/bin/gateway daemon
-   ps -ef | grep gateway      # 可同时看到 daemon / app / ota 三个进程
-   tail -f /tmp/gateway.log   # 实时查看守护与子进程日志
-   ```
-4. **触发 OTA 在线升级验收**：
-   * 在 Debian 上将 `GW_VERSION_PATCH` 改为 `1`（`3.0.1`），执行 `make arm64` 编出新版 `build/arm64/gateway`，直接拖进 `ota_server.py` Web 控制台（端口 `8080`）发布；控制台会自动完成 ARM64 ELF 校验与 SHA1 计算。
-   * 在运行 `3.0.0` 的 R76S 上执行单次升级检测并验收：
-     ```bash
-     /usr/local/bin/gateway ota-once
-     sha1sum /tmp/gateway.update
-     chmod +x /tmp/gateway.update && /tmp/gateway.update version
-     ```
-   * 验收通过后，可在 OTA 控制台打开 **“模拟 SHA1 篡改”** 和 **“紧急熔断（503）”** 开关，验证 R76S 端是否能准确拦截 503 并自动删除校验失败的损坏固件。
+# 终端 3：前台运行网关业务进程
+./build/x86_64/gateway app
+
+# 终端 4：测试上行上报（终端 2 立即收到 JSON）与下行控制（文件末尾写入 AT+MESH 帧）
+printf '\xf1\xdd\x07\x00\x88\xff\xff\x41\x42\x43' >> /tmp/gateway_serial
+mosquitto_pub -h 127.0.0.1 -p 1883 -t "remote_to_gateway" -m '{"conn_type":1,"id":"0088","msg":"414243"}'
+xxd /tmp/gateway_serial
+```
 
 ---
 
-## 7. 生产部署：Debian 13 `systemd` 开机自启与原子换包
+## 配套 OTA 发布控制台
 
-项目已在 `deploy/smart-gateway.service` 提供现成的 `systemd` 服务文件。它在每次启动服务前通过 `ExecStartPre` 自动检查 `/tmp/gateway.update`，先备份旧版为 `/usr/local/bin/gateway.old`，再原子替换新版并加执行权限。
-
-在 NanoPi R76S 上启用服务：
+项目内置零依赖 Python Web 发布中心，用于管理固件版本与演练异常恢复场景：
 
 ```bash
-sudo cp build/arm64/gateway /usr/local/bin/gateway
+./ota_server/start.sh          # 默认监听 0.0.0.0:8080，支持传参指定端口如 ./ota_server/start.sh 8090
+```
+
+浏览器访问 `http://127.0.0.1:8080` 即可使用以下能力：
+
+* **ARM64 ELF 架构强校验**：自动解析上传文件的 ELF Header，严格拦截误传的 `x86_64` / `ARM32` 或脚本文件。
+* **发布与一键回滚**：自动计算 SHA1 / SHA256、归档历史版本，回滚采用临时文件原子替换防止设备读到半截包。
+* **安全与韧性演练**：内置 **紧急熔断开关（返回 HTTP 503）**、**SHA1 篡改故障注入**、**HTTP Range 206 断点续传** 及设备接入状态看板。
+
+**R76S 端一键验收流程**：
+
+```bash
+# 1. 开发机将旧版 (3.0.0) 推送至 R76S
+make deploy-arm64 PEER=root@<R76S_IP>
+
+# 2. 修改 GW_VERSION_PATCH 为 1，执行 make arm64 并将 build/arm64/gateway 拖入控制台发布
+# 3. 在 R76S 触发单次升级检测并校验产物
+/usr/local/bin/gateway ota-once
+sha1sum /tmp/gateway.update && chmod +x /tmp/gateway.update && /tmp/gateway.update version
+```
+
+---
+
+## 生产部署（systemd）
+
+`deploy/smart-gateway.service` 在每次服务启动前通过 `ExecStartPre` 自动检测 `/tmp/gateway.update`，先备份旧版为 `/usr/local/bin/gateway.old`，再原子替换新版并赋予执行权限：
+
+```bash
 sudo cp deploy/smart-gateway.service /etc/systemd/system/
 sudo systemctl daemon-reload
 sudo systemctl enable --now smart-gateway.service
@@ -269,15 +243,14 @@ sudo systemctl status smart-gateway.service
 
 ---
 
-## 8. 常用命令速查
+## 常用命令速查
 
 | 命令 | 说明 |
 | :--- | :--- |
-| `make` | 自动识别本机架构编译（Debian → `build/x86_64/gateway`，R76S → `build/arm64/gateway`） |
-| `make arm64` | 在 Debian 笔记本上交叉编译 R76S 固件至 `build/arm64/gateway` |
-| `make clean` | 彻底清理所有编译产物目录 |
-| `./build/x86_64/gateway version` | 查看本机编译产物版本号 |
-| `./build/x86_64/gateway app` | 前台启动核心路由进程（适合串口与 MQTT 联调） |
-| `/usr/local/bin/gateway daemon` | 后台守护模式运行（自动拉起并保活 `app` 与 `ota`） |
-| `/usr/local/bin/gateway ota-once` | 立即执行一次 OTA 检查、下载与 SHA1 校验 |
-| `make deploy-arm64 PEER=root@<R76S_IP>` | 一键交叉编译并推送 ARM64 固件到 R76S `/usr/local/bin/gateway` |
+| `make` | 自动识别宿主架构编译（输出至 `build/<arch>/gateway`） |
+| `make arm64` | 在 x86_64 开发机交叉编译 R76S ARM64 固件（`build/arm64/gateway`） |
+| `make deploy-arm64 PEER=root@<IP>` | 交叉编译并一键推送 ARM64 固件至 R76S `/usr/local/bin/gateway` |
+| `./ota_server/start.sh [port]` | 启动局域网 OTA Web 发布控制台（默认 8080） |
+| `/usr/local/bin/gateway daemon` | 启动后台守护模式（同时保活 `app` 与 `ota` 子进程） |
+| `/usr/local/bin/gateway ota-once` | 立即触发一次远程版本检查、下载与 SHA1 校验 |
+| `make clean` | 彻底清理所有架构的编译产物 |

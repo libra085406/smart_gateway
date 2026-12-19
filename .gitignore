@@ -29,3 +29,11 @@ compile_commands.json
 /sysroot/
 
 /tests
+
+# Python 缓存与 OTA 控制台运行时产物
+__pycache__/
+*.py[cod]
+ota_server/download/
+ota_server/archive/
+ota_server/fileinfo.json
+ota_server/meta.json
