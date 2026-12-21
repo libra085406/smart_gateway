@@ -9,6 +9,7 @@ int ota_manager_check_once(void);
 
 /**
  * @brief 定时巡检循环（供 daemon 拉起的 ota 子进程常驻运行）
+ * @return 0 正常退出
  */
 int ota_manager_run_loop(void);
 

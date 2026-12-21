@@ -7,10 +7,10 @@
 ![Language](https://img.shields.io/badge/Language-C11%20%2F%20POSIX-2563EB?style=flat-square)
 ![Target](https://img.shields.io/badge/Target-NanoPi%20R76S%20%28RK3576%20ARM64%29-10B981?style=flat-square)
 ![OS](https://img.shields.io/badge/OS-Debian%2013%20Trixie-F59E0B?style=flat-square)
-![Protocol](https://img.shields.io/badge/Protocol-MQTT%20%7C%20BLE%20Mesh%20%7C%20HTTP%20OTA-8B5CF6?style=flat-square)
+![Protocol](https://img.shields.io/badge/Protocol-MQTT%20%7C%20BLE%20%2F%20SPP%20%7C%20HTTP%20OTA-8B5CF6?style=flat-square)
 ![Console](https://img.shields.io/badge/OTA%20Console-Python%203%20Zero--Dep-06B6D4?style=flat-square)
 
-[核心特性](#-核心工程特性) · [系统架构](#-系统架构与数据流) · [目录分层](#-工程目录与五层分层) · [协议规范](#-通信协议与数据形态) · [快速上手](#-快速上手) · [OTA 控制台](#-配套-ota-发布控制台)
+[核心特性](#核心工程特性) · [系统架构](#系统架构与数据流) · [目录分层](#工程目录与五层分层) · [协议规范](#通信协议与数据形态) · [硬件适配](#运行模式与硬件适配) · [快速上手](#快速上手) · [OTA 控制台](#配套-ota-发布控制台)
 
 </div>
 
@@ -18,9 +18,9 @@
 
 ## 项目简介
 
-**SmartGateway** 是一套运行在 ARM64 边缘设备（NanoPi R76S）上的轻量级物联网网关解决方案。它位于局域网/云端服务与底层低功耗终端（STM32 + BLE Mesh 节点）之间，负责将不具备直连 IP 网络能力的终端设备接入 MQTT 消息总线，实现**高并发双向协议路由**、**多进程故障自愈**以及**全链路应用层 OTA 在线升级**。
+**SmartGateway** 是一套运行在 ARM64 边缘设备（NanoPi R76S）上的轻量级物联网网关解决方案。它位于局域网/云端服务与底层低功耗终端（**STM32F103C8T6 + JDY-31 蓝牙 SPP / JDY-24M BLE Mesh**）之间，负责将不具备直连 IP 网络能力的终端设备接入 MQTT 消息总线，实现**高并发双向协议路由**、**多进程故障自愈**以及**全链路应用层 OTA 在线升级**。
 
-> **设计动机**：在智能家居与工业边缘场景中，末端传感器与控制器受限于功耗与成本，通常采用蓝牙 Mesh 或串口通信而非 Wi-Fi。通过边缘网关收敛所有底层终端，既能大幅降低终端功耗与路由器负载，又能借助操作系统的进程隔离与文件系统抽象，获得远高于纯 MCU 方案的稳定性与可运维性。
+> **设计动机**：在智能家居与工业边缘场景中，末端传感器与控制器受限于功耗与成本，通常采用蓝牙或串口通信而非 Wi-Fi。通过边缘网关收敛所有底层终端，既能大幅降低终端功耗与路由器负载，又能借助操作系统的进程隔离与文件系统抽象，获得远高于纯 MCU 方案的稳定性与可运维性。
 
 ---
 
@@ -30,9 +30,9 @@
 | :--- | :--- | :--- |
 | **进程级高可用** | `daemon` / `app` / `ota` 三进程独立运行，`fork + execv + waitpid` 3 秒巡检保活 | 隔离业务与升级通道；异常崩溃自动拉起，不拖垮运维与远程升级 |
 | **异步并发管道** | 上下行独立双缓冲队列（读写双锁隔离）+ POSIX 消息队列线程池 + 毒丸安全退出 | 削峰填谷，解耦高速 MQTT 网络收发与慢速串口写入（严格 200 ms 限速） |
-| **通用设备抽象** | 基于 POSIX 文件接口与 `isatty()` 自适应检测，串口驱动仅依赖 `fd` 解耦 | 无硬件时可用普通文件模拟全链路联调，插上 `/dev/ttyUSB0` 即可无缝切换真机 |
+| **通用设备抽象** | 基于 POSIX 文件接口与 `isatty()` 自适应检测，串口驱动仅依赖 `fd` 解耦 | 无缝兼容普通文件模拟、`/dev/ttyUSB0` 有线直连与 `/dev/rfcomm0` 无线蓝牙映射 |
 | **端云安全 OTA** | 客户端 `libcurl` + OpenSSL EVP SHA1 校验；配套零依赖 Web 发布控制台 | 支持 ARM64 ELF 架构强校验、503 紧急熔断、SHA1 篡改演练、断点续传与原子回滚 |
-| **现代构建与部署** | `Makefile` 原生支持 `x86_64` / `arm64` 架构隔离构建 + `systemd` 原子换包 | 开发机一键交叉编译推送，服务重启前自动备份旧版并平滑切换新固件 |
+| **现代构建与部署** | 模块间统一相对路径，`Makefile` 支持 `x86_64` / `arm64` 隔离构建 + `systemd` 原子换包 | 开发机一键交叉编译推送，服务重启前自动备份旧版并平滑切换新固件 |
 
 ---
 
@@ -61,20 +61,20 @@ flowchart LR
         DM -. "fork / waitpid" .-> OTA
     end
 
-    subgraph Node["下游终端"]
-        MCU["STM32F103C8T6<br/>+ JDY-24M (BLE Mesh)"]
+    subgraph Node["离线下游终端"]
+        MCU["STM32F103C8T6<br/>+ JDY-31 (蓝牙 SPP) / JDY-24M"]
     end
 
     MQTT <== "MQTT JSON" ==> MC
     OTA_WEB <== "HTTP GET / Range" ==> OTA
-    BLE <== "/dev/ttyUSB0 (115200 Raw)" ==> MCU
+    BLE <== "/dev/rfcomm0 (无线蓝牙) 或 /dev/ttyUSB0" ==> MCU
 ```
 
 ### 2. 三进程职责划分
 
 项目编译为单一可执行文件 `gateway`，运行时通过子命令分化为三个协作进程：
 
-* **`gateway daemon`**（守护进程）：后台化运行并重定向日志至 `/tmp/gateway.log`，通过 `/proc/self/exe` 定位自身路径，每 3 秒非阻塞巡检并保活 `app` 与 `ota` 子进程。
+* **`gateway daemon`**（守护进程）：后台化运行并通过 `dup2` 重定向日志至 `/tmp/gateway.log`，通过 `/proc/self/exe` 动态定位自身路径，每 3 秒非阻塞巡检并保活 `app` 与 `ota` 子进程。
 * **`gateway app`**（业务进程）：常驻维护北向 MQTT 连接与南向串口读线程，完成协议转换、粘包/半包重组与异步限速转发。
 * **`gateway ota`**（升级进程）：定时向服务端拉取版本元数据，发现高版本时流式下载固件并执行 SHA1 完整性校验，校验失败自动删除损坏包。
 
@@ -82,7 +82,7 @@ flowchart LR
 
 ## 工程目录与五层分层
 
-源码采用**自底向上单向依赖**的五层架构，所有模块函数前缀与文件名严格一致，便于阅读与二次扩展：
+源码采用**自底向上单向依赖**的五层架构，所有模块统一使用相对路径引用头文件，函数前缀与文件名严格一致：
 
 ```text
 smart_gateway/
@@ -90,14 +90,14 @@ smart_gateway/
 │   ├── main.c                     # 统一入口（分发 app / daemon / ota / ota-once / version）
 │   ├── config.h                   # 全局配置中心（版本号、服务端 IP、设备路径、特性开关）
 │   ├── base/                      # [L1 基础并发层] 与业务解耦的通用基础设施
-│   │   ├── utils.c / .h           #   CLOCK_MONOTONIC 单调时钟、字节数组 ↔ Hex 互转
-│   │   ├── double_buf.c / .h      #   双缓冲队列（读写独立互斥锁 + 空时零拷贝切索引）
+│   │   ├── utils.c / .h           #   CLOCK_MONOTONIC 单调时钟、字节数组 ↔ Hex 安全互转
+│   │   ├── double_buf.c / .h      #   双缓冲队列（读写独立互斥锁 + 固定锁序零拷贝切索引）
 │   │   └── thread_pool.c / .h     #   POSIX mqueue 任务队列 + pthread 工作线程池
 │   ├── comm/                      # [L2 通信协议层] 纯协议编解码与底层 I/O 封装
 │   │   ├── msg_codec.c / .h       #   内部二进制帧 ↔ JSON 双向编解码
 │   │   ├── serial_port.c / .h     #   termios 串口底层配置（仅依赖文件描述符 fd）
-│   │   ├── ble_mesh.c / .h        #   JDY-24M AT 初始化、封包与滑窗拆包（支持无硬件模拟）
-│   │   └── mqtt_client.c / .h     #   Paho MQTT 客户端封装、异步回调与安全字符串补齐
+│   │   ├── ble_mesh.c / .h        #   蓝牙封包、滑窗拆包与多模式硬件初始化兼容
+│   │   └── mqtt_client.c / .h     #   Paho MQTT 客户端封装、线程安全发布与回调安全补 '\0'
 │   ├── gateway/                   # [L3 核心业务层] 编排 L1 与 L2 的消息路由引擎
 │   │   ├── device_bridge.c / .h   #   串口读线程、上下行双缓冲桥接与 200ms 写限速锁
 │   │   └── gateway_app.c / .h     #   app 进程主循环与 SIGINT/SIGTERM 优雅退出
@@ -106,7 +106,7 @@ smart_gateway/
 │   │   └── ota_manager.c / .h     #   三段版本比对、OpenSSL EVP SHA1 校验与定时巡检
 │   └── daemon/                    # [L5 进程守护层] 多进程生命周期管理
 │       ├── subproc.c / .h         #   子进程拉起、状态回收与异常退出计数
-│       └── daemon_main.c / .h     #   daemon() 后台化、stdio 重定向与定时巡检
+│       └── daemon_main.c / .h     #   daemon() 后台化、dup2 日志重定向与定时巡检
 ├── ota_server/                    # 配套局域网 OTA Web 发布控制台（纯 Python 3 零依赖）
 │   ├── ota_server.py              #   Web UI、ARM64 ELF 校验、熔断开关、故障演练与回滚
 │   └── start.sh                   #   一键启动脚本（默认端口 8080）
@@ -136,15 +136,38 @@ smart_gateway/
 
 ## 运行模式与硬件适配
 
-通过修改 `src/config.h` 中的设备路径与初始化开关，支持从纯软件验证平滑过渡到真实硬件部署：
+通过修改 `src/config.h` 中的设备路径与初始化开关，支持从纯软件验证平滑过渡到无线蓝牙真机部署：
 
 | 模式 | 所需环境 | `src/config.h` 配置 | 适用场景 |
 | :--- | :--- | :--- | :--- |
 | **无硬件模拟** | 仅一台 Debian 开发机 | `GW_DEVICE_FILE "/tmp/gateway_serial"`<br>`GW_ENABLE_BLE_AT_INIT 0` | 离线验证收发管道、粘包重组、MQTT 与 OTA 闭环 |
-| **串口直连** | R76S + USB-TTL + STM32 | `GW_DEVICE_FILE "/dev/ttyUSB0"`<br>`GW_ENABLE_BLE_AT_INIT 0` | 跳过蓝牙模块，直接验证真实 UART 与单片机交互 |
-| **BLE Mesh 组网** | R76S + USB-TTL + 2×JDY-24M + STM32 | `GW_DEVICE_FILE "/dev/ttyUSB0"`<br>`GW_ENABLE_BLE_AT_INIT 1` | 完整无线 Mesh 组网（默认 `NETID=1234`，网关 `0102`） |
+| **蓝牙 SPP 无线（推荐）** | R76S 内置蓝牙 + JDY-31 + STM32 | `GW_DEVICE_FILE "/dev/rfcomm0"`<br>`GW_ENABLE_BLE_AT_INIT 0` | 利用 R76S 蓝牙映射虚拟串口，无线连接离线单片机 |
+| **串口有线直连** | R76S + CH340C USB-TTL + STM32 | `GW_DEVICE_FILE "/dev/ttyUSB0"`<br>`GW_ENABLE_BLE_AT_INIT 0` | 跳过无线链路，直接有线联调真实 UART 与单片机 |
+| **BLE Mesh 组网** | R76S + USB-TTL + 2×JDY-24M + STM32 | `GW_DEVICE_FILE "/dev/ttyUSB0"`<br>`GW_ENABLE_BLE_AT_INIT 1` | 多节点无线 Mesh 组网（默认 `NETID=1234`，网关 `0102`） |
 
-> 硬件接线注意：USB 转 TTL 连接 JDY-24M 或 STM32 时统一使用 **3.3V** 电平，串口遵循交叉连接（`TXD ↔ RXD`）并保持共地（`GND ↔ GND`）。
+### 蓝牙 SPP 无线模式配置（JDY-31 + R76S）
+
+1. **初次配置 JDY-31 参数（使用 CH340C USB 转 TTL）**：
+   * **跳线帽与供电**：CH340C 跳线帽短接 **`S1-3V3`**（匹配 JDY-31 的 3.3V 串口电平），`5V -> VCC`（JDY-31 要求 3.6V~6V 供电）、`GND -> GND`、`TXD ↔ RXD` 交叉连接。
+   * **AT 指令**：串口助手选 `9600` 波特率并勾选发送新行（`\r\n`），依次发送：
+     ```text
+     AT+BAUD8      # 升速至 115200 对齐网关串口配置
+     AT+ENLOG0     # 关闭蓝牙连接/断开状态日志，防止污染二进制帧
+     AT+RESET      # 复位生效
+     ```
+2. **连接 STM32F103C8T6**：拔掉 CH340C，将 JDY-31 接至 STM32（`5V -> VCC`、`GND -> GND`、`PA9(TX) -> RXD`、`PA10(RX) -> TXD`，串口配为 `115200 8N1`）。
+3. **R76S 映射无线串口 `/dev/rfcomm0`**：
+   ```bash
+   # 配对 JDY-31-SPP（默认配对码 1234）
+   bluetoothctl
+   > scan on
+   > pair <JDY-31_MAC>
+   > trust <JDY-31_MAC>
+   > quit
+
+   # 绑定为标准 Linux 串口设备文件
+   sudo rfcomm bind 0 <JDY-31_MAC> 1
+   ```
 
 ---
 
@@ -169,7 +192,7 @@ sudo apt install -y gcc-aarch64-linux-gnu \
 ### 2. 编译构建
 
 ```bash
-git clone [https://github.com/libra085406/smart_gateway.git](https://github.com/libra085406/smart_gateway.git)
+git clone https://github.com/libra085406/smart_gateway.git
 cd smart_gateway
 
 # 本机原生编译（自动输出至 build/x86_64/gateway 或 build/arm64/gateway）

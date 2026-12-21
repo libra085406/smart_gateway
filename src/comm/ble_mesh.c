@@ -1,12 +1,13 @@
-#define _GNU_SOURCE
+#define _GNU_SOURCE // 暴露 usleep 等接口
 #include "ble_mesh.h"
-#include "config.h"
-#include "log/log.h"
 #include "serial_port.h"
+#include "../config.h"
+#include "../../thirdparty/log/log.h"
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
 
+// 默认编译兜底宏（实际值通常在 ../config.h 中配置）
 #ifndef GW_ENABLE_BLE_AT_INIT
 #define GW_ENABLE_BLE_AT_INIT 0
 #endif
@@ -19,14 +20,18 @@
 #define GW_BLE_MADDR "0102"
 #endif
 
-#define BLE_READ_BUF_SIZE 1024
-#define BLE_MIN_FRAME_LEN 8  // 2B头 + 1B长度 + 2B源 + 2B目标 + 至少1B载荷
-#define BLE_MAX_PAYLOAD   12 // JDY-24M 单帧最大业务载荷字节数
+#define BLE_READ_BUF_SIZE 1024 // 串口接收滑窗缓存大小
+#define BLE_MIN_FRAME_LEN 8    // 最小完整帧：2B头(F1 DD) + 1B长度 + 2B源地址 + 2B目标地址 + 至少1B载荷
+#define BLE_MAX_PAYLOAD   12   // JDY-24M 单帧最大业务载荷字节数
 
+// 静态接收滑窗缓冲（用于跨多次 read 拼接半包与处理粘包）
 static unsigned char read_buf[BLE_READ_BUF_SIZE];
 static int read_buf_len = 0;
 static const unsigned char BLE_FRAME_HEAD[2] = {0xF1, 0xDD};
 
+/**
+ * @brief 丢弃滑窗缓存头部 count 字节，并将剩余数据前移
+ */
 static void discard_read_buf(int count)
 {
     if (count <= 0)
@@ -42,6 +47,9 @@ static void discard_read_buf(int count)
     read_buf_len -= count;
 }
 
+/**
+ * @brief 发送单条 AT 指令并等待 JDY-24M 返回 "OK\r\n"
+ */
 static int send_at_cmd(int fd, const char *cmd)
 {
     size_t len = strlen(cmd);
@@ -51,6 +59,7 @@ static int send_at_cmd(int fd, const char *cmd)
         return -1;
     }
 
+    // 给蓝牙模块留出 50ms 指令解析与应答时间
     usleep(50 * 1000);
     char resp[16] = {0};
     ssize_t n = read(fd, resp, sizeof(resp) - 1);
@@ -100,9 +109,12 @@ int ble_mesh_set_mac(int fd, const char *mac)
     return send_at_cmd(fd, cmd);
 }
 
+/**
+ * @brief 按设备类型与宏配置执行硬件初始化（自动兼容普通模拟文件 / 串口直连 / JDY-24M）
+ */
 static int init_hardware(int fd)
 {
-    // 1. 若打开的是普通文件（如 /tmp/gateway_serial），跳过串口与 AT 初始化
+    // 1. 若打开的是普通文件（如 /tmp/gateway_serial），跳过 termios 与 AT 初始化
     if (!isatty(fd))
     {
         log_info("检测到非 TTY 设备，进入无硬件模拟模式（跳过 termios 与 AT 握手）");
@@ -120,7 +132,7 @@ static int init_hardware(int fd)
     log_info("串口直连模式就绪 (115200 8N1 Raw，已跳过 JDY-24M AT 握手)");
     return 0;
 #else
-    // 3. 真实 JDY-24M 模式：先按 9600 探测并升速至 115200
+    // 3. 真实 JDY-24M 模式：出厂默认 9600，先非阻塞探测并升速至 115200
     if (serial_port_init(fd, SERIAL_BAUD_9600) != 0 ||
         serial_port_set_block(fd, 0) != 0 ||
         serial_port_flush(fd) != 0)
@@ -128,13 +140,15 @@ static int init_hardware(int fd)
         return -1;
     }
 
+    // 若 9600 握手成功，下发改波特率与复位指令；若此前已是 115200 则此处超时跳过
     if (ble_mesh_status(fd) == 0)
     {
         ble_mesh_set_baudrate(fd, BLE_BAUD_115200);
         ble_mesh_reset(fd);
-        sleep(2);
+        sleep(2); // 等待模块重启完成
     }
 
+    // 切换主机串口至 115200 并再次验证蓝牙在线状态
     if (serial_port_set_baudrate(fd, SERIAL_BAUD_115200) != 0 ||
         serial_port_flush(fd) != 0 ||
         ble_mesh_status(fd) != 0)
@@ -143,6 +157,7 @@ static int init_hardware(int fd)
         return -1;
     }
 
+    // 配置组网参数后切回阻塞读模式，供读线程稳定阻塞等待数据
     ble_mesh_set_netid(fd, GW_BLE_NETID);
     ble_mesh_set_mac(fd, GW_BLE_MADDR);
     serial_port_set_block(fd, 1);
@@ -159,6 +174,7 @@ int ble_mesh_init(Device_t *device)
         return -1;
     }
     read_buf_len = 0;
+    // 向设备桥接层注册蓝牙专属的写前封包、读后拆包回调
     device->pre_write = ble_mesh_pre_write;
     device->post_read = ble_mesh_post_read;
     return init_hardware(device->fd);
@@ -177,6 +193,7 @@ int ble_mesh_pre_write(char *data, int data_len)
         return -1;
     }
 
+    // 强转 unsigned char 防止长度 >= 128 时被当作负数
     int id_len = (unsigned char)data[1];
     int msg_len = (unsigned char)data[2];
     if (id_len != 2 || msg_len <= 0 || msg_len > BLE_MAX_PAYLOAD || data_len < 3 + id_len + msg_len)
@@ -187,10 +204,10 @@ int ble_mesh_pre_write(char *data, int data_len)
 
     int frame_len = 8 + 2 + msg_len + 2;
     char frame[32];
-    memcpy(frame, "AT+MESH", 8);             // 含末尾 '\0' 共 8 字节
-    memcpy(frame + 8, data + 3, 2);          // 对端 MADDR
+    memcpy(frame, "AT+MESH", 8);             // 含字符串结束符 '\0' 共 8 字节（JDY-24M 协议要求）
+    memcpy(frame + 8, data + 3, 2);          // 对端目标 MADDR
     memcpy(frame + 10, data + 5, (size_t)msg_len);
-    memcpy(frame + 10 + msg_len, "\r\n", 2); // 固定结尾
+    memcpy(frame + 10 + msg_len, "\r\n", 2); // 固定帧尾
 
     memcpy(data, frame, (size_t)frame_len);
     return frame_len;
@@ -207,7 +224,7 @@ int ble_mesh_post_read(char *data, int data_len)
         return 0;
     }
 
-    // 防止异常垃圾数据撑爆缓存
+    // 防止异常噪声数据撑爆滑窗缓存
     if (data_len > BLE_READ_BUF_SIZE)
     {
         log_warn("单次串口读入过大(%dB)，丢弃旧缓存", data_len);
@@ -220,12 +237,13 @@ int ble_mesh_post_read(char *data, int data_len)
         read_buf_len = 0;
     }
 
+    // 将本次串口数据追加到滑窗尾部
     memcpy(read_buf + read_buf_len, data, (size_t)data_len);
     read_buf_len += data_len;
 
     while (read_buf_len >= BLE_MIN_FRAME_LEN)
     {
-        // 1. 寻找帧头 0xF1 0xDD
+        // 1. 扫描寻找 2 字节帧头 0xF1 0xDD
         int head_pos = -1;
         for (int i = 0; i <= read_buf_len - 2; i++)
         {
@@ -238,11 +256,12 @@ int ble_mesh_post_read(char *data, int data_len)
 
         if (head_pos < 0)
         {
-            // 未找到帧头：仅保留最后一个字节（可能是半个 0xF1），其余丢弃
+            // 未找到帧头：仅保留最后一个字节（防止它刚好是下一帧帧头的 0xF1），其余垃圾字节丢弃
             discard_read_buf(read_buf_len - 1);
             return 0;
         }
 
+        // 丢弃帧头前的无效字节，将帧头对齐到 read_buf[0]
         if (head_pos > 0)
         {
             discard_read_buf(head_pos);
@@ -252,30 +271,31 @@ int ble_mesh_post_read(char *data, int data_len)
             }
         }
 
-        // 2. 校验长度字段合法性（4B地址 + 1~12B消息 = 5~16）
+        // 2. 校验长度字段合法性（2B源地址 + 2B目标地址 + 1~12B业务载荷 = 5~16）
         int body_len = read_buf[2];
         if (body_len < 5 || body_len > 4 + BLE_MAX_PAYLOAD)
         {
             log_warn("检测到非法帧长 %d，跳过伪帧头", body_len);
-            discard_read_buf(2);
+            discard_read_buf(2); // 跳过这 2 字节伪帧头后继续向后搜寻
             continue;
         }
 
         int frame_len = 3 + body_len;
         if (read_buf_len < frame_len)
         {
-            // 半包：等待下一次 read 补齐
+            // 半包：当前缓存不够一帧，返回 0 等待下一次 read 补齐
             return 0;
         }
 
-        // 3. 提取完整帧并转为内部二进制格式
+        // 3. 提取完整帧并转为网关内部二进制格式
         int msg_len = body_len - 4;
-        data[0] = 1;                             // conn_type = BLE
+        data[0] = 1;                             // conn_type = 1 (BLE)
         data[1] = 2;                             // id_len = 2
         data[2] = (char)msg_len;                 // msg_len
         memcpy(data + 3, read_buf + 3, 2);       // 发送方 MADDR
         memcpy(data + 5, read_buf + 7, (size_t)msg_len);
 
+        // 从滑窗移除已解析的一帧（若有粘包，剩余字节留在滑窗内供下次提取）
         discard_read_buf(frame_len);
         return 5 + msg_len;
     }

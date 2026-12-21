@@ -1,24 +1,27 @@
-#define _GNU_SOURCE
+#define _GNU_SOURCE // 暴露 usleep 等接口
 #include "device_bridge.h"
-#include "log/log.h"
-#include "mqtt_client.h"
-#include "msg_codec.h"
-#include "thread_pool.h"
-#include "utils.h"
+#include "../base/thread_pool.h"
+#include "../base/utils.h"
+#include "../comm/mqtt_client.h"
+#include "../comm/msg_codec.h"
+#include "../../thirdparty/log/log.h"
 #include <fcntl.h>
 #include <stdbool.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 
-#define BRIDGE_BUF_SIZE      1024
-#define BRIDGE_WORKER_COUNT  5
-#define WRITE_INTERVAL_MS    200
+#define BRIDGE_BUF_SIZE     1024 // 上/下行单个子缓冲区容量（字节）
+#define BRIDGE_WORKER_COUNT 5    // 线程池工作线程数
+#define WRITE_INTERVAL_MS   200  // JDY-24M 两次串口发送最小间隔（ms），防模块丢包
 
 static Device_t *g_device = NULL;
 
 // ----------------------------------- 上行链路（串口 -> MQTT） -----------------------------------
 
+/**
+ * @brief 线程池异步任务：从上行缓冲取一帧内部二进制消息，转 JSON 并发布到 MQTT
+ */
 static int send_msg_task(void *arg)
 {
     (void)arg;
@@ -45,6 +48,9 @@ static int send_msg_task(void *arg)
     return ret;
 }
 
+/**
+ * @brief 串口读线程入口：持续读取硬件数据 -> 拆包 -> 写入上行双缓冲 -> 投递异步发送任务
+ */
 static void *read_thread_routine(void *arg)
 {
     (void)arg;
@@ -55,7 +61,7 @@ static void *read_thread_routine(void *arg)
         ssize_t n = read(g_device->fd, io_buf, sizeof(io_buf));
         if (n == 0)
         {
-            // 普通文件模拟模式下读到 EOF，短暂休眠防止 CPU 100% 空转
+            // 普通文件模拟模式下读到 EOF 会立即返回 0，休眠 50ms 防止 CPU 100% 空转
             usleep(50 * 1000);
             continue;
         }
@@ -68,6 +74,7 @@ static void *read_thread_routine(void *arg)
         int msg_len = (int)n;
         log_debug("设备读入原始数据: %d 字节", msg_len);
 
+        // 若挂载了协议驱动（如 ble_mesh），执行滑窗拆包与格式转换
         if (g_device->post_read)
         {
             msg_len = g_device->post_read(io_buf, msg_len);
@@ -75,6 +82,7 @@ static void *read_thread_routine(void *arg)
 
         if (msg_len > 0)
         {
+            // 先落入上行双缓冲，再交由线程池异步发往 MQTT，避免网络 I/O 阻塞串口接收
             if (double_buf_write(g_device->up_buffer, io_buf, msg_len) == 0)
             {
                 thread_pool_add_task(send_msg_task, NULL);
@@ -86,6 +94,9 @@ static void *read_thread_routine(void *arg)
 
 // ----------------------------------- 下行链路（MQTT -> 串口） -----------------------------------
 
+/**
+ * @brief 线程池异步任务：从下行缓冲取一帧消息，封包后按限速写入串口设备
+ */
 static int write_device_task(void *arg)
 {
     Device_t *dev = (Device_t *)arg;
@@ -101,6 +112,7 @@ static int write_device_task(void *arg)
         return -1;
     }
 
+    // 若挂载了协议驱动（如 ble_mesh），将内部二进制帧封装为 AT+MESH 串口帧
     if (dev->pre_write)
     {
         data_len = dev->pre_write(io_buf, data_len);
@@ -110,7 +122,7 @@ static int write_device_task(void *arg)
         }
     }
 
-    // 加锁保证串口写入顺序与 200ms 限速严格生效
+    // 多个工作线程可能并发执行写任务，加锁保证串口帧不交错且 200ms 限速严格生效
     pthread_mutex_lock(&dev->write_lock);
 
     long now = utils_get_time_ms();
@@ -135,6 +147,10 @@ static int write_device_task(void *arg)
     return 0;
 }
 
+/**
+ * @brief MQTT 下行消息回调（运行在 Paho 后台线程中）
+ *        快速完成 JSON 解码并入队后即返回，避免耗时串口 I/O 阻塞 MQTT 心跳与收包
+ */
 static int on_mqtt_recv(const char *json)
 {
     if (!g_device || !json)
@@ -167,9 +183,10 @@ Device_t *device_bridge_init(const char *filename)
     }
     if (g_device != NULL)
     {
-        return g_device;
+        return g_device; // 单例保护，避免重复初始化
     }
 
+    // calloc 自动将所有字段清零（包括 is_running、last_write_time 与回调指针）
     Device_t *dev = (Device_t *)calloc(1, sizeof(Device_t));
     if (!dev)
     {
@@ -177,7 +194,8 @@ Device_t *device_bridge_init(const char *filename)
     }
 
     dev->filename = filename;
-    // 真实硬件节点(/dev/...)绝不自动创建普通文件；模拟路径(/tmp/...)自动创建方便测试
+    // 真实硬件节点(/dev/...)绝不自动创建普通文件，且加 O_NOCTTY 防止串口成为进程的控制终端
+    // 模拟路径(/tmp/...)则带 O_CREAT 自动创建，方便无硬件调试
     if (strncmp(filename, "/dev/", 5) == 0)
     {
         dev->fd = open(filename, O_RDWR | O_NOCTTY);
@@ -219,6 +237,7 @@ Device_t *device_bridge_init(const char *filename)
     g_device = dev;
     return g_device;
 
+// Linux 内核风格的 goto 分级回滚：按初始化逆序清理，避免半途失败导致资源泄漏
 err_pool:
     thread_pool_destroy();
 err_buf:
@@ -261,10 +280,10 @@ void device_bridge_close(void)
         return;
     }
 
-    // 1. 先断开 MQTT，停止接收新的下行消息
+    // 1. 先断开 MQTT，停止接收新的下行消息并阻止新任务入队
     mqtt_client_close();
 
-    // 2. 停止读线程，断掉上行数据输入
+    // 2. 停止串口读线程（read 阻塞时由 pthread_cancel 唤醒取消点退出），断掉上行输入
     if (g_device->is_running)
     {
         g_device->is_running = 0;
@@ -272,10 +291,10 @@ void device_bridge_close(void)
         pthread_join(g_device->read_thread, NULL);
     }
 
-    // 3. 安全排空并销毁线程池
+    // 3. 安全排空并销毁线程池，确保不再有工作线程访问双缓冲与 fd
     thread_pool_destroy();
 
-    // 4. 释放底层串口、双缓冲与锁
+    // 4. 所有线程退出后再释放底层串口、双缓冲与互斥锁，避免释放后访问（UAF）
     close(g_device->fd);
     double_buf_free(g_device->up_buffer);
     double_buf_free(g_device->down_buffer);

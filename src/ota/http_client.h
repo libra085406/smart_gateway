@@ -4,7 +4,7 @@
 /**
  * @brief 发送 HTTP GET 请求获取文本/JSON 响应（调用方需 free 返回值）
  * @param url 请求地址
- * @return 响应字符串，失败或 HTTP >= 400 返回 NULL
+ * @return 成功返回堆分配的响应字符串，失败或 HTTP >= 400 返回 NULL
  */
 char *http_client_get_json(const char *url);
 

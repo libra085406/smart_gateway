@@ -42,6 +42,32 @@ def time_hms() -> str:
 
 
 def get_primary_ip() -> str:
+    # 1. 优先从系统网卡中筛选真实物理局域网 IP，过滤代理/容器虚拟网卡
+    virtual_prefixes = ("lo", "tun", "tap", "utun", "wg", "docker", "br-", "veth", "virbr", "sing", "meta", "mihomo", "tailscale")
+    physical_prefixes = ("eth", "en", "end", "wlan", "wl")
+    try:
+        out = subprocess.check_output(
+            ["ip", "-4", "-o", "addr", "show"], text=True, timeout=2
+        )
+        candidates = []
+        for line in out.splitlines():
+            m = re.search(r"^\d+:\s+(\S+)\s+inet\s+(\d+\.\d+\.\d+\.\d+)/", line)
+            if not m:
+                continue
+            iface, ip = m.group(1), m.group(2)
+            if ip.startswith("127.") or iface.startswith(virtual_prefixes):
+                continue
+            # 优先级：物理网卡(0) > 其他非虚拟网卡(1)；192.168/10 网段优先于 172 网段
+            prio_iface = 0 if iface.startswith(physical_prefixes) else 1
+            prio_net = 0 if (ip.startswith("192.168.") or ip.startswith("10.")) else 1
+            candidates.append((prio_iface, prio_net, ip))
+        if candidates:
+            candidates.sort()
+            return candidates[0][2]
+    except Exception:
+        pass
+
+    # 2. 兜底方案
     try:
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
             s.connect(("223.5.5.5", 80))
@@ -287,7 +313,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
   }
   .ctrl-group { display: flex; flex-wrap: wrap; align-items: center; gap: 18px; }
   .toggle-item { display: flex; align-items: center; gap: 9px; font-size: 13px; }
-  .switch { position: relative; width: 40px; height: 22px; display: inline-block; cursor: pointer; }
+  .switch { position: relative; width: 40px; height: 22px; display: inline-block; cursor: pointer; flex-shrink: 0; }
   .switch input { opacity: 0; width: 0; height: 0; }
   .slider {
     position: absolute; inset: 0; background: #3b4261; border-radius: 999px; transition: 0.2s;
@@ -359,7 +385,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
     display: flex; align-items: center; gap: 8px; margin-top: 11px; font-size: 12.5px; color: var(--muted);
     cursor: pointer; user-select: none;
   }
-  .check-row input { width: 15px; height: 15px; accent-color: var(--amber); }
+  .check-row input { width: 15px; height: 15px; accent-color: var(--amber); flex-shrink: 0; }
 
   .btn-row { display: flex; flex-wrap: wrap; gap: 9px; margin-top: 12px; }
   button, a.btn {
@@ -408,6 +434,34 @@ HTML_PAGE = r"""<!DOCTYPE html>
     transform: translateY(12px); transition: 0.25s; pointer-events: none; z-index: 120;
   }
   .toast.show { opacity: 1; transform: translateY(0); }
+
+  /* 防止长代码框撑破 Grid 布局，表格允许横向滚动 */
+  .grid > div, .card { min-width: 0; }
+  #devTableWrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+  #devTableWrap table { min-width: 420px; }
+
+  /* 手机端窄屏自适应（不影响电脑端显示） */
+  @media (max-width: 640px) {
+    body { padding: 12px 12px 28px; }
+    .card { padding: 14px; margin-bottom: 14px; }
+    .header { gap: 10px; }
+    .title-wrap h1 { font-size: 18px; flex-wrap: wrap; }
+    .header-right { width: 100%; justify-content: space-between; }
+    .ip-select-wrap { flex: 1; justify-content: space-between; min-width: 0; }
+    .ip-select-wrap select { max-width: 155px; min-width: 0; }
+    .alert-bar { flex-direction: column; align-items: flex-start; }
+    .wizard { grid-template-columns: 1fr; gap: 8px; }
+    .kv-grid { grid-template-columns: 1fr 1fr; }
+    .kv-grid .kv:last-child { grid-column: span 2; }
+    .form-row { grid-template-columns: 1fr; gap: 8px; }
+    .card-title { flex-wrap: wrap; }
+    .ctrl-bar { padding: 12px; gap: 10px; }
+    .ctrl-group { gap: 12px; }
+    .toggle-item > div span { display: block; margin-left: 0 !important; margin-top: 2px; }
+    .mono-box { font-size: 11px; padding: 9px 10px; }
+    .row-item { flex-wrap: wrap; }
+    .toast { left: 12px; right: 12px; bottom: 16px; text-align: center; }
+  }
 </style>
 </head>
 <body>

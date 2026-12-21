@@ -6,7 +6,7 @@
 #define GW_VERSION_MINOR        0
 #define GW_VERSION_PATCH        0
 
-/* 运行与升级文件路径 */
+/* 运行与升级文件路径（注意：/tmp 为内存盘，生产开启重启升级时需改到 /root 等持久化目录） */
 #define GW_LOG_FILE             "/tmp/gateway.log"
 #define GW_OTA_LOCAL_PATH       "/tmp/gateway.update"
 
