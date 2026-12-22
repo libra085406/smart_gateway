@@ -5,10 +5,10 @@
 #include <pthread.h>
 #include <stdlib.h>
 
-static int thread_num = 0;                         // 当前工作线程数量
-static pthread_t *thread_pool = NULL;              // 工作线程 ID 数组
-static mqd_t mq_fd = (mqd_t)-1;                    // POSIX 消息队列描述符
-static const char *mq_name = "/smart_gw_pool_mq";  // POSIX 消息队列名称（必须以 '/' 开头）
+static int thread_num = 0;                        // 当前工作线程数量
+static pthread_t *thread_pool = NULL;             // 工作线程 ID 数组
+static mqd_t mq_fd = (mqd_t)-1;                   // POSIX 消息队列描述符
+static const char *mq_name = "/smart_gw_pool_mq"; // POSIX 消息队列名称（必须以 '/' 开头）
 
 /**
  * @brief 工作线程入口函数：循环从消息队列阻塞取任务并执行

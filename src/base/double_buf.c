@@ -59,8 +59,16 @@ DoubleBuf_t *double_buf_init(int sub_buf_size)
     if (!buf->sub_bufs[0] || !buf->sub_bufs[1])
     {
         // 任意一个分配失败，清理已分配资源后返回
-        if (buf->sub_bufs[0]) { free(buf->sub_bufs[0]->ptr); free(buf->sub_bufs[0]); }
-        if (buf->sub_bufs[1]) { free(buf->sub_bufs[1]->ptr); free(buf->sub_bufs[1]); }
+        if (buf->sub_bufs[0])
+        {
+            free(buf->sub_bufs[0]->ptr);
+            free(buf->sub_bufs[0]);
+        }
+        if (buf->sub_bufs[1])
+        {
+            free(buf->sub_bufs[1]->ptr);
+            free(buf->sub_bufs[1]);
+        }
         free(buf);
         return NULL;
     }
