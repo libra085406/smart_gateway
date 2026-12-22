@@ -109,7 +109,7 @@ void thread_pool_destroy(void)
     mq_fd = (mqd_t)-1;
 }
 
-int thread_pool_add_task(int (*task_func)(void *arg), void *arg)
+int thread_pool_add_task(PoolTaskFunc_t task_func, void *arg)
 {
     if (!task_func || mq_fd == (mqd_t)-1)
     {

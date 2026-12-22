@@ -2,12 +2,19 @@
 #define __THREAD_POOL_H
 
 /**
+ * @brief 线程池任务回调函数指针类型
+ * @param arg 传递给任务的参数指针
+ * @return 任务执行结果（约定 0 为成功，非 0 为失败）
+ */
+typedef int (*PoolTaskFunc_t)(void *arg);
+
+/**
  * @brief 线程池任务结构体（通过 POSIX 消息队列在生产者和工作线程间传递）
  */
 typedef struct
 {
-    int (*task_func)(void *arg); // 任务回调函数指针；为 NULL 时作为“毒丸”退出信号
-    void *arg;                   // 传递给回调函数的参数指针
+    PoolTaskFunc_t task_func; // 任务回调函数指针；为 NULL 时作为“毒丸”退出信号
+    void *arg;                // 传递给回调函数的参数指针
 } PoolTask_t;
 
 /**
@@ -28,6 +35,6 @@ void thread_pool_destroy(void);
  * @param arg       传递给任务函数的参数
  * @return 成功返回 0，失败返回 -1
  */
-int thread_pool_add_task(int (*task_func)(void *arg), void *arg);
+int thread_pool_add_task(PoolTaskFunc_t task_func, void *arg);
 
 #endif

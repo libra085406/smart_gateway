@@ -11,7 +11,7 @@
 #define GW_OTA_LOCAL_PATH       "/tmp/gateway.update"
 
 /* MQTT 服务端（本机模拟用 127.0.0.1，R76S 真机填 Debian 局域网 IP） */
-#define GW_MQTT_ADDRESS         "tcp://192.168.10.100:1883"
+#define GW_MQTT_ADDRESS         "tcp://127.0.0.1:1883"
 #define GW_MQTT_CLIENT_ID       "smart_gateway_r76s"
 #define GW_MQTT_TOPIC_R2G       "remote_to_gateway"
 #define GW_MQTT_TOPIC_G2R       "gateway_to_remote"

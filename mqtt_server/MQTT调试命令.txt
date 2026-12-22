@@ -1,0 +1,11 @@
+# 1. 启动 MQTT 服务器（局域网可用，Ctrl+C 退出）
+cd ~/Desktop/smart_gateway/mqtt_server && ./start.sh
+
+# 2. 监听网关上行消息（网关将主题为“gateway_to_remote”的消息推送到 -----------> 云端MQTT服务器）
+mosquitto_sub -h 127.0.0.1 -p 1883 -t "gateway_to_remote" -q 1 -v
+
+# 3. 模拟云端下发控制指令（云端将主题为“remote_to_gateway”的消息推送到 --------> 网关自身需订阅该主题）
+mosquitto_pub -h 127.0.0.1 -p 1883 -t "remote_to_gateway" -q 1 -m '{"conn_type":1,"id":"5858","msg":"61626364"}'
+
+# 4. 监听全部主题（排错用）
+mosquitto_sub -h 127.0.0.1 -p 1883 -t "#" -v
