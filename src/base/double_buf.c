@@ -33,11 +33,11 @@ static SubBuf_t *sub_buf_create(int size)
  */
 static void swap_sub_buf(DoubleBuf_t *buf)
 {
-    pthread_mutex_lock(&buf->write_lock);
+    pthread_mutex_lock(&(buf->write_lock));
     int temp = buf->read_index;
     buf->read_index = buf->write_index;
     buf->write_index = temp;
-    pthread_mutex_unlock(&buf->write_lock);
+    pthread_mutex_unlock(&(buf->write_lock));
 }
 
 DoubleBuf_t *double_buf_init(int sub_buf_size)
@@ -76,8 +76,8 @@ DoubleBuf_t *double_buf_init(int sub_buf_size)
     // 默认 0 号用于读，1 号用于写
     buf->read_index = 0;
     buf->write_index = 1;
-    pthread_mutex_init(&buf->read_lock, NULL);
-    pthread_mutex_init(&buf->write_lock, NULL);
+    pthread_mutex_init(&(buf->read_lock), NULL);
+    pthread_mutex_init(&(buf->write_lock), NULL);
     return buf;
 }
 
@@ -89,8 +89,8 @@ void double_buf_free(DoubleBuf_t *buf)
     }
 
     // 先销毁互斥锁，再逐层释放子缓冲区数据区、子缓冲区结构体和主结构体
-    pthread_mutex_destroy(&buf->read_lock);
-    pthread_mutex_destroy(&buf->write_lock);
+    pthread_mutex_destroy(&(buf->read_lock));
+    pthread_mutex_destroy(&(buf->write_lock));
 
     for (int i = 0; i < 2; i++)
     {
@@ -119,7 +119,7 @@ int double_buf_write(DoubleBuf_t *buf, const char *data, int data_len)
     if (wbuf->total_size - wbuf->current_len < data_len + 1)
     {
         log_error("双缓冲剩余空间不足，无法写入");
-        pthread_mutex_unlock(&buf->write_lock);
+        pthread_mutex_unlock(&(buf->write_lock));
         return -1;
     }
 
@@ -128,7 +128,7 @@ int double_buf_write(DoubleBuf_t *buf, const char *data, int data_len)
     memcpy(wbuf->ptr + wbuf->current_len + 1, data, (size_t)data_len);
     wbuf->current_len += data_len + 1;
 
-    pthread_mutex_unlock(&buf->write_lock);
+    pthread_mutex_unlock(&(buf->write_lock));
     return 0;
 }
 
@@ -139,7 +139,7 @@ int double_buf_read(DoubleBuf_t *buf, char *out_buf, int buf_size)
         return -1;
     }
 
-    pthread_mutex_lock(&buf->read_lock);
+    pthread_mutex_lock(&(buf->read_lock));
 
     SubBuf_t *rbuf = buf->sub_bufs[buf->read_index];
     // 当前读缓冲区为空时，尝试与写缓冲区交换
@@ -150,7 +150,7 @@ int double_buf_read(DoubleBuf_t *buf, char *out_buf, int buf_size)
         // 交换后依然为空，说明两个缓冲区均无待读数据
         if (rbuf->current_len == 0)
         {
-            pthread_mutex_unlock(&buf->read_lock);
+            pthread_mutex_unlock(&(buf->read_lock));
             return -1;
         }
     }
@@ -160,7 +160,7 @@ int double_buf_read(DoubleBuf_t *buf, char *out_buf, int buf_size)
     if (buf_size < data_len || rbuf->current_len < data_len + 1)
     {
         log_error("接收缓存不足或帧长度异常: need=%d, cap=%d", data_len, buf_size);
-        pthread_mutex_unlock(&buf->read_lock);
+        pthread_mutex_unlock(&(buf->read_lock));
         return -1;
     }
 
@@ -175,6 +175,6 @@ int double_buf_read(DoubleBuf_t *buf, char *out_buf, int buf_size)
     }
     rbuf->current_len = remain;
 
-    pthread_mutex_unlock(&buf->read_lock);
+    pthread_mutex_unlock(&(buf->read_lock));
     return data_len;
 }

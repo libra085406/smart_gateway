@@ -19,7 +19,7 @@ BUILD_DIR ?= build/$(ARCH)
 # 最终生成的可执行文件路径（例如 build/x86_64/gateway）
 TARGET    := $(BUILD_DIR)/gateway
 
-# 目标开发板的 SSH 地址，可在命令行覆盖，例如：make deploy-arm64 PEER=root@192.168.10.168
+# 目标开发板 R76S 的固定 SSH 地址，可在命令行覆盖，例如：make deploy-arm64 PEER=root@192.168.10.168
 PEER      ?= root@192.168.10.168
 
 # ==============================================================================
@@ -40,6 +40,16 @@ CFLAGS    := -Wall -Wextra -g -O0 -pthread -MMD -MP $(addprefix -I,$(INC_DIRS))
 # 如果交叉编译时指定了 SYSROOT（目标板根文件系统路径），就把它加进编译参数
 ifdef SYSROOT
   CFLAGS += --sysroot=$(SYSROOT)
+endif
+
+# 可选：通过命令行临时覆盖服务端 IP 或南向串口设备路径（改参编译建议加 -B 强制重编）
+#   例1（本机走无线蓝牙）：make -B DEV=/dev/rfcomm0
+#   例2（R76S 连电脑上的 MQTT/OTA）：make -B arm64 SERVER_IP=192.168.10.100
+ifdef SERVER_IP
+  CFLAGS += -DGW_SERVER_HOST=\"$(SERVER_IP)\"
+endif
+ifdef DEV
+  CFLAGS += -DGW_DEVICE_FILE=\"$(DEV)\"
 endif
 
 # 链接的第三方/系统库：
@@ -93,9 +103,11 @@ $(BUILD_DIR)/%.o: %.c
 	$(CC) $(CFLAGS) -c $< -o $@
 
 # 在 x86_64 电脑上交叉编译 ARM64（R76S 开发板）版本
-# $(MAKE) 会重新调用 make，并临时覆盖 CROSS_COMPILE 和 ARCH 两个变量
+# $(MAKE) 会重新调用 make，覆盖 CROSS_COMPILE/ARCH，并透传命令行可能传入的 SERVER_IP 和 DEV
 arm64:
-	$(MAKE) CROSS_COMPILE=aarch64-linux-gnu- ARCH=arm64 all
+	$(MAKE) CROSS_COMPILE=aarch64-linux-gnu- ARCH=arm64 \
+		$(if $(SERVER_IP),SERVER_IP=$(SERVER_IP)) \
+		$(if $(DEV),DEV=$(DEV)) all
 
 # 快捷跑测试：敲 make test_xxx 时，自动编译并运行 build/$(ARCH)/tests/test_xxx
 test_%: $(BUILD_DIR)/tests/test_%
@@ -110,7 +122,7 @@ $(BUILD_DIR)/tests/test_%: tests/test_%.c $(LIB_OBJS)
 deploy: $(TARGET)
 	scp $(TARGET) $(PEER):/usr/local/bin/gateway
 
-# 先交叉编译 ARM64 版本，再通过 scp 拷贝到目标板
+# 先交叉编译 ARM64 版本，再通过 scp 拷贝到 R76S（默认 192.168.10.168）
 deploy-arm64: arm64
 	scp build/arm64/gateway $(PEER):/usr/local/bin/gateway
 
@@ -120,12 +132,13 @@ clean:
 
 # 敲 make help 时在终端打印使用说明
 help:
-	@echo "make                       - 原生编译 build/$(ARCH)/gateway (自动识别本机架构)"
-	@echo "make arm64                 - 交叉编译 build/arm64/gateway (R76S ARM64)"
-	@echo "make test_<name>           - 编译并运行 tests/test_<name>.c"
-	@echo "make deploy PEER=...       - 拷贝当前架构产物到目标板"
-	@echo "make deploy-arm64 PEER=... - 交叉编译并拷贝 ARM64 产物到 R76S"
-	@echo "make clean                 - 清理所有构建产物"
+	@echo "make                                 - 原生编译 build/$(ARCH)/gateway (默认 127.0.0.1 + /dev/ttyUSB0)"
+	@echo "make -B DEV=/dev/rfcomm0             - 本机强制重编并切换为蓝牙虚拟串口"
+	@echo "make arm64                           - 交叉编译 R76S ARM64 版 (默认 192.168.10.168 + /dev/rfcomm0)"
+	@echo "make -B arm64 SERVER_IP=<电脑IP>     - 交叉编译 R76S 版并指定电脑上的 MQTT/OTA 服务端 IP"
+	@echo "make deploy-arm64                    - 交叉编译并推送至 R76S ($(PEER))"
+	@echo "make test_<name>                     - 编译并运行 tests/test_<name>.c"
+	@echo "make clean                           - 清理所有构建产物"
 
 # 引入之前自动生成的 .d 头文件依赖规则
 # 前面的减号 "-" 表示：首次编译还没有 .d 文件时，忽略报错继续往下跑
