@@ -38,7 +38,7 @@ int ble_mesh_set_mac(int fd, const char *mac);
 int ble_mesh_init(Device_t *device);
 
 /**
- * @brief 写前封包：内部二进制帧 -> JDY-24M AT+MESH 串口帧
+ * @brief 写前封包：内部二进制帧 -> 兼容 JDY-24M 协议的 AT+MESH 串口帧
  * @param data     原地转换缓冲区（调用方需保证容量 >= 32 字节）
  * @param data_len 输入内部二进制帧长度
  * @return 成功返回封包后的串口帧长度，失败返回 -1
@@ -46,10 +46,10 @@ int ble_mesh_init(Device_t *device);
 int ble_mesh_pre_write(char *data, int data_len);
 
 /**
- * @brief 读后拆包：JDY-24M 串口字节流 -> 内部二进制帧（带滑窗粘包/半包重组）
- * @param data     输入为本次 read 读到的原始串口数据；若拼出完整帧，原地覆写为内部二进制帧
+ * @brief 读后拆包：兼容 JDY-24M 协议的串口字节流 -> 内部二进制帧（带滑窗粘包/半包重组）
+ * @param data     输入为本次 read 读到的原始串口数据；若拼出完整帧，原地覆写为内部二进制帧（调用方需保证容量 >= 17 字节）
  * @param data_len 本次读到的字节数
- * @return 拼出完整帧时返回内部二进制帧长度；数据不足（半包）或无效时返回 0
+ * @return 拼出完整帧时返回内部二进制帧长度（粘包时一次仅返回一帧，剩余字节待下次有新数据调用时提取）；数据不足（半包）或无效时返回 0
  */
 int ble_mesh_post_read(char *data, int data_len);
 

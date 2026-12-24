@@ -20,7 +20,7 @@ int mqtt_client_init(void);
 void mqtt_client_close(void);
 
 /**
- * @brief 向云端上行主题发布一条 JSON 消息（线程安全）
+ * @brief 向云端上行主题发布一条 JSON 消息（多线程并发发布安全；调用 mqtt_client_close 前需先停掉发布线程）
  * @param json 待发布的 JSON 字符串
  * @return 成功返回 0，失败返回 -1
  */

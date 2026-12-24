@@ -11,7 +11,7 @@
  */
 typedef struct
 {
-    const char *filename;                  // 设备路径（如 /dev/ttyUSB0 或 /tmp/gateway_serial）
+    const char *filename;                  // 设备路径（如 /dev/rfcomm0、/dev/ttyUSB0 或 ./gateway_serial）
     int fd;                                // 设备文件描述符
     DoubleBuf_t *up_buffer;                // 上行双缓冲（串口 -> MQTT）
     DoubleBuf_t *down_buffer;              // 下行双缓冲（MQTT -> 串口）

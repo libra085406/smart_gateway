@@ -1,4 +1,4 @@
-#define _POSIX_C_SOURCE 200809L // 启用 POSIX.1-2008，暴露 sigaction 结构体与接口
+#define _POSIX_C_SOURCE 200809L // 启用 POSIX.1-2008，暴露 sigaction 与 strcasecmp（开启 GW_ENABLE_REBOOT 调 sync() 时需改用 _DEFAULT_SOURCE/_GNU_SOURCE）
 #include "ota_manager.h"
 #include "http_client.h"
 #include "../config.h"
@@ -107,8 +107,10 @@ static char *calc_file_sha1(const char *filepath)
  */
 static int is_remote_newer(int r_major, int r_minor, int r_patch)
 {
-    if (r_major != GW_VERSION_MAJOR) return r_major > GW_VERSION_MAJOR;
-    if (r_minor != GW_VERSION_MINOR) return r_minor > GW_VERSION_MINOR;
+    if (r_major != GW_VERSION_MAJOR)
+        return r_major > GW_VERSION_MAJOR;
+    if (r_minor != GW_VERSION_MINOR)
+        return r_minor > GW_VERSION_MINOR;
     return r_patch > GW_VERSION_PATCH;
 }
 
@@ -190,7 +192,7 @@ int ota_manager_check_once(void)
     free(local_sha);
     cJSON_Delete(root);
 
-    // 5. 校验通过后按宏开关决定是否触发系统重启（由开机脚本完成旧程序替换）
+    // 5. 校验通过后按宏开关决定是否触发系统重启（由 systemd 服务的 ExecStartPre 完成旧程序替换）
 #if GW_ENABLE_REBOOT
     log_info("准备重启系统以应用新固件...");
     sync(); // 重启前强制将内核页缓存刷写到磁盘，防止固件文件丢失或损坏

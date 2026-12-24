@@ -110,7 +110,8 @@ int ble_mesh_set_mac(int fd, const char *mac)
 }
 
 /**
- * @brief 按设备类型与宏配置执行硬件初始化（自动兼容普通模拟文件 / 串口直连 / JDY-24M）
+ * @brief 按设备类型与宏配置执行硬件初始化
+ *        自动兼容：普通模拟文件 / 串口透传(USB UART 或 JDY-31 rfcomm) / 真 JDY-24M Mesh
  */
 static int init_hardware(int fd)
 {
@@ -122,17 +123,17 @@ static int init_hardware(int fd)
     }
 
 #if !GW_ENABLE_BLE_AT_INIT
-    // 2. 直连 STM32 / 串口回环模式：直接配成 115200 8N1 Raw 阻塞模式
+    // 2. 透传模式（USB 串口直连或 JDY-31 虚拟串口 /dev/rfcomm0）：配成 115200 8N1 Raw 阻塞模式
     if (serial_port_init(fd, SERIAL_BAUD_115200) != 0 ||
         serial_port_set_block(fd, 1) != 0 ||
         serial_port_flush(fd) != 0)
     {
         return -1;
     }
-    log_info("串口直连模式就绪 (115200 8N1 Raw，已跳过 JDY-24M AT 握手)");
+    log_info("串口/蓝牙透传模式就绪 (Raw 阻塞，已跳过 JDY-24M AT 握手)");
     return 0;
 #else
-    // 3. 真实 JDY-24M 模式：出厂默认 9600，先非阻塞探测并升速至 115200
+    // 3. 真实 JDY-24M 模式：出厂默认 9600，先用 200ms 超时读探测并升速至 115200
     if (serial_port_init(fd, SERIAL_BAUD_9600) != 0 ||
         serial_port_set_block(fd, 0) != 0 ||
         serial_port_flush(fd) != 0)
@@ -181,7 +182,7 @@ int ble_mesh_init(Device_t *device)
 }
 
 /*
- * 输入 data: [conn_type(1B)][id_len(1B)][msg_len(1B)][id(2B)][msg(1..12B)]
+ * 输入 data: [conn_type(1B)][id_len(1B)][msg_len(1B)][id(2B)][msg(1..12B)]（函数内不校验 conn_type）
  * 输出 data: "AT+MESH\0"(8B) + dst_maddr(2B) + msg(1..12B) + "\r\n"(2B)
  * 注：调用方传入的 data 缓冲区容量需 >= 32 字节
  */

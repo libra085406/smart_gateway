@@ -11,7 +11,7 @@ typedef struct
 {
     unsigned char *ptr; // 堆上分配的缓冲区首地址
     int total_size;     // 缓冲区总容量（字节）
-    int current_len;    // 当前已写入的有效数据总字节数
+    int current_len;    // 当前已写入的总字节数（含每帧 1 字节长度头）
 } SubBuf_t;
 
 /**

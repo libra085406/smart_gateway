@@ -1,0 +1,740 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>SmartGateway MQTT 控制台</title>
+<style>
+  :root {
+    --bg: #070b14;
+    --bg-glow: radial-gradient(circle at 18% 0%, rgba(56, 189, 248, 0.12), transparent 42%),
+               radial-gradient(circle at 82% 8%, rgba(34, 197, 94, 0.08), transparent 38%);
+    --panel: rgba(15, 23, 42, 0.78);
+    --panel-inner: rgba(7, 11, 20, 0.65);
+    --border: rgba(148, 163, 184, 0.14);
+    --border-hi: rgba(148, 163, 184, 0.28);
+    --text: #f1f5f9;
+    --muted: #94a3b8;
+    --dim: #64748b;
+    --cyan: #38bdf8;
+    --green: #22c55e;
+    --red: #f43f5e;
+    --amber: #f59e0b;
+    --indigo: #818cf8;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Noto Sans SC", sans-serif;
+    background-color: var(--bg);
+    background-image: var(--bg-glow);
+    background-attachment: fixed;
+    color: var(--text);
+    min-height: 100vh;
+    padding: 20px 24px 28px;
+  }
+
+  .wrap { max-width: 1220px; margin: 0 auto; }
+
+  /* 顶部导航栏 */
+  .topbar {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    padding: 14px 18px;
+    margin-bottom: 18px;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    backdrop-filter: blur(12px);
+  }
+  .brand { display: flex; align-items: center; gap: 12px; }
+  .brand-icon {
+    width: 36px; height: 36px; border-radius: 10px;
+    background: linear-gradient(135deg, rgba(56,189,248,0.22), rgba(129,140,248,0.22));
+    border: 1px solid rgba(56,189,248,0.35);
+    display: grid; place-items: center; color: var(--cyan);
+  }
+  .brand-title { font-size: 1.08rem; font-weight: 700; letter-spacing: 0.2px; }
+  .brand-sub { font-size: 0.76rem; color: var(--muted); margin-top: 1px; }
+
+  .top-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .nav-link {
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 6px 12px; border-radius: 9px;
+    background: rgba(30, 41, 59, 0.75); border: 1px solid var(--border);
+    color: var(--muted); text-decoration: none; font-size: 0.8rem; font-weight: 500;
+    transition: all .18s ease;
+  }
+  .nav-link:hover { color: var(--text); border-color: var(--border-hi); background: rgba(51, 65, 85, 0.65); }
+
+  .status-pill {
+    display: inline-flex; align-items: center; gap: 8px;
+    padding: 6px 12px; border-radius: 999px;
+    font-size: 0.8rem; font-weight: 500;
+    background: rgba(30, 41, 59, 0.8); border: 1px solid var(--border);
+  }
+  .status-pill.ok { color: #86efac; border-color: rgba(34,197,94,0.35); background: rgba(34,197,94,0.1); }
+  .status-pill.warn { color: #fde68a; border-color: rgba(245,158,11,0.35); background: rgba(245,158,11,0.1); }
+  .status-pill.err { color: #fda4af; border-color: rgba(244,63,94,0.35); background: rgba(244,63,94,0.1); }
+
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; position: relative; }
+  .status-pill.ok .dot::after {
+    content: ""; position: absolute; inset: -4px; border-radius: 50%;
+    border: 1.5px solid currentColor; opacity: 0; animation: pulse 2s infinite;
+  }
+  @keyframes pulse { 0% { transform: scale(0.7); opacity: 0.8; } 100% { transform: scale(1.7); opacity: 0; } }
+
+  /* 4格 KPI 概览 */
+  .kpi-grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 14px;
+    margin-bottom: 18px;
+  }
+  .kpi-card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 15px 16px;
+    position: relative;
+    overflow: hidden;
+  }
+  .kpi-card::before {
+    content: ""; position: absolute; top: 0; left: 0; right: 0; height: 1px;
+    background: linear-gradient(90deg, transparent, rgba(255,255,255,0.16), transparent);
+  }
+  .kpi-label {
+    font-size: 0.75rem; color: var(--muted); text-transform: uppercase;
+    letter-spacing: 0.6px; display: flex; justify-content: space-between; align-items: center;
+  }
+  .kpi-value-row { display: flex; align-items: baseline; gap: 10px; margin-top: 10px; }
+  .kpi-value {
+    font-size: 1.75rem; font-weight: 700; line-height: 1.1;
+    font-variant-numeric: tabular-nums;
+  }
+  .kpi-sub { font-size: 0.78rem; color: var(--muted); margin-top: 8px; display: flex; align-items: center; gap: 8px; }
+  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
+
+  .chip {
+    font-size: 0.72rem; padding: 2px 7px; border-radius: 6px;
+    background: rgba(56, 189, 248, 0.14); color: var(--cyan);
+    border: 1px solid rgba(56, 189, 248, 0.25);
+  }
+  .delta-up { color: #4ade80; font-size: 0.8rem; font-weight: 600; }
+  .delta-dn { color: #fb7185; font-size: 0.8rem; font-weight: 600; }
+
+  .bar-track {
+    width: 100%; height: 5px; border-radius: 99px; margin-top: 10px;
+    background: rgba(148, 163, 184, 0.15); overflow: hidden;
+  }
+  .bar-fill {
+    height: 100%; width: 0%; border-radius: 99px;
+    background: linear-gradient(90deg, #0284c7, #38bdf8, #34d399);
+    transition: width .35s ease;
+  }
+
+  /* 虚拟 LED 灯珠 */
+  .led-row { display: flex; align-items: center; gap: 12px; margin-top: 10px; }
+  .led-bulb {
+    width: 22px; height: 22px; border-radius: 50%;
+    background: radial-gradient(circle at 35% 35%, #475569, #1e293b);
+    border: 1px solid rgba(148,163,184,0.3);
+    transition: all .25s ease; flex-shrink: 0;
+  }
+  .led-bulb.on {
+    background: radial-gradient(circle at 35% 35%, #bbf7d0, #22c55e 55%, #15803d);
+    border-color: #4ade80;
+    box-shadow: 0 0 14px rgba(34, 197, 94, 0.75), 0 0 28px rgba(34, 197, 94, 0.35);
+  }
+  .led-bulb.off {
+    background: radial-gradient(circle at 35% 35%, #475569, #0f172a);
+    border-color: rgba(244, 63, 94, 0.45);
+    box-shadow: inset 0 1px 3px rgba(0,0,0,0.8);
+  }
+  .led-bulb.tog {
+    background: radial-gradient(circle at 35% 35%, #bae6fd, #38bdf8 55%, #0284c7);
+    border-color: #7dd3fc;
+    box-shadow: 0 0 14px rgba(56, 189, 248, 0.75);
+  }
+
+  /* 主工作区：左波形 + 右控制 */
+  .main-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1.45fr) minmax(320px, 1fr);
+    gap: 16px;
+    margin-bottom: 16px;
+  }
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 16px 18px;
+    display: flex;
+    flex-direction: column;
+  }
+  .card-head {
+    display: flex; justify-content: space-between; align-items: center;
+    gap: 10px; margin-bottom: 14px;
+  }
+  .card-title { font-size: 0.92rem; font-weight: 600; display: flex; align-items: center; gap: 8px; }
+  .card-title small { font-size: 0.74rem; color: var(--dim); font-weight: 400; }
+
+  /* 波形容器 */
+  .chart-wrap {
+    position: relative;
+    flex: 1;
+    min-height: 210px;
+    background: var(--panel-inner);
+    border: 1px solid rgba(148,163,184,0.1);
+    border-radius: 10px;
+    overflow: hidden;
+  }
+  canvas { width: 100%; height: 210px; display: block; }
+  .chart-empty {
+    position: absolute; inset: 0; display: grid; place-items: center;
+    color: var(--dim); font-size: 0.84rem; pointer-events: none;
+  }
+  .chart-stats {
+    display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px;
+    margin-top: 12px; padding-top: 12px;
+    border-top: 1px solid var(--border);
+  }
+  .stat-item { font-size: 0.76rem; color: var(--muted); }
+  .stat-item strong { display: block; font-size: 0.92rem; color: var(--text); margin-top: 2px; font-variant-numeric: tabular-nums; }
+
+  /* 控制面板 */
+  .field-row {
+    display: flex; align-items: center; justify-content: space-between;
+    gap: 10px; padding: 10px 12px;
+    background: var(--panel-inner); border: 1px solid var(--border);
+    border-radius: 10px; margin-bottom: 14px;
+  }
+  .field-row label { font-size: 0.8rem; color: var(--muted); }
+  .id-input {
+    width: 96px; text-align: center; font-weight: 600; letter-spacing: 1px;
+    background: rgba(15, 23, 42, 0.9); border: 1px solid var(--border-hi);
+    color: var(--cyan); padding: 5px 8px; border-radius: 7px; font-size: 0.88rem;
+  }
+  .id-input:focus, .hex-input:focus { outline: none; border-color: var(--cyan); box-shadow: 0 0 0 3px rgba(56,189,248,0.14); }
+
+  .action-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 14px; }
+  .act-btn {
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px;
+    padding: 14px 8px; border-radius: 11px; cursor: pointer;
+    border: 1px solid var(--border); background: rgba(30, 41, 59, 0.55);
+    color: var(--text); font-weight: 600; font-size: 0.86rem;
+    transition: all .18s ease;
+  }
+  .act-btn span.code { font-size: 0.72rem; color: var(--muted); font-weight: 500; }
+  .act-btn:active { transform: translateY(1px) scale(0.98); }
+
+  .act-on { border-color: rgba(34, 197, 94, 0.35); background: linear-gradient(180deg, rgba(34,197,94,0.16), rgba(34,197,94,0.06)); color: #86efac; }
+  .act-on:hover { border-color: rgba(34, 197, 94, 0.75); box-shadow: 0 0 18px rgba(34, 197, 94, 0.18); }
+
+  .act-off { border-color: rgba(244, 63, 94, 0.35); background: linear-gradient(180deg, rgba(244,63,94,0.16), rgba(244,63,94,0.06)); color: #fda4af; }
+  .act-off:hover { border-color: rgba(244, 63, 94, 0.75); box-shadow: 0 0 18px rgba(244, 63, 94, 0.18); }
+
+  .act-tog { border-color: rgba(56, 189, 248, 0.35); background: linear-gradient(180deg, rgba(56,189,248,0.16), rgba(56,189,248,0.06)); color: #7dd3fc; }
+  .act-tog:hover { border-color: rgba(56, 189, 248, 0.75); box-shadow: 0 0 18px rgba(56, 189, 248, 0.18); }
+
+  .custom-group { display: flex; gap: 8px; }
+  .hex-input {
+    flex: 1; min-width: 0;
+    background: var(--panel-inner); border: 1px solid var(--border);
+    color: var(--text); padding: 9px 12px; border-radius: 9px; font-size: 0.85rem;
+  }
+  .send-btn {
+    padding: 0 16px; border-radius: 9px; border: 1px solid rgba(56,189,248,0.45);
+    background: rgba(56, 189, 248, 0.18); color: #bae6fd;
+    font-weight: 600; font-size: 0.84rem; cursor: pointer; transition: all .18s ease;
+  }
+  .send-btn:hover { background: rgba(56, 189, 248, 0.28); color: #fff; }
+
+  .cmd-feedback {
+    margin-top: auto; padding-top: 14px;
+    font-size: 0.78rem; color: var(--muted);
+    display: flex; align-items: center; gap: 6px;
+    word-break: break-all;
+  }
+
+  /* 报文日志区 */
+  .toolbar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .seg-btn {
+    padding: 4px 10px; border-radius: 7px; font-size: 0.76rem; cursor: pointer;
+    background: transparent; border: 1px solid var(--border); color: var(--muted);
+    transition: all .15s;
+  }
+  .seg-btn.active { background: rgba(56,189,248,0.16); border-color: rgba(56,189,248,0.45); color: var(--cyan); }
+  .seg-btn:hover:not(.active) { color: var(--text); border-color: var(--border-hi); }
+
+  .log-box {
+    background: var(--panel-inner);
+    border: 1px solid rgba(148,163,184,0.1);
+    border-radius: 10px;
+    height: 270px;
+    overflow-y: auto;
+    padding: 6px 8px;
+    font-size: 0.8rem;
+    line-height: 1.5;
+  }
+  .log-empty { height: 100%; display: grid; place-items: center; color: var(--dim); font-size: 0.84rem; }
+  .log-row {
+    display: grid; grid-template-columns: 68px 82px 1fr; gap: 10px; align-items: center;
+    padding: 6px 8px; border-radius: 6px; border-left: 2px solid transparent;
+    transition: background .12s;
+  }
+  .log-row:hover { background: rgba(30, 41, 59, 0.55); }
+  .log-row.up { border-left-color: var(--cyan); }
+  .log-row.dn { border-left-color: var(--amber); }
+  .log-ts { color: var(--dim); font-variant-numeric: tabular-nums; }
+  .dir-tag {
+    display: inline-flex; justify-content: center; padding: 1px 7px; border-radius: 5px;
+    font-size: 0.72rem; font-weight: 600;
+  }
+  .dir-up { background: rgba(56,189,248,0.14); color: var(--cyan); }
+  .dir-dn { background: rgba(245,158,11,0.15); color: var(--amber); }
+  .log-payload { color: #cbd5e1; word-break: break-all; }
+  .hl-key { color: #7dd3fc; }
+  .hl-val { color: #86efac; }
+
+  .log-box::-webkit-scrollbar { width: 6px; }
+  .log-box::-webkit-scrollbar-thumb { background: rgba(148,163,184,0.22); border-radius: 99px; }
+
+  @media (max-width: 920px) {
+    .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .main-grid { grid-template-columns: 1fr; }
+  }
+  @media (max-width: 520px) {
+    body { padding: 12px; }
+    .kpi-grid { grid-template-columns: 1fr; }
+    .log-row { grid-template-columns: 60px 72px 1fr; gap: 6px; font-size: 0.74rem; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-icon">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/>
+          <path d="M9 1v3M15 1v3M9 20v3M15 20v3M20 9h3M20 14h3M1 9h3M1 14h3"/>
+        </svg>
+      </div>
+      <div>
+        <div class="brand-title">SmartGateway 监控控制台</div>
+        <div class="brand-sub mono">STM32 · JDY-31 SPP · MQTT Broker :1883</div>
+      </div>
+    </div>
+    <div class="top-actions">
+      <a id="otaLink" class="nav-link" target="_blank" rel="noopener">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+        OTA 控制台
+      </a>
+      <div id="wsBadge" class="status-pill err">
+        <span class="dot"></span>
+        <span id="wsText">连接中...</span>
+      </div>
+    </div>
+  </header>
+
+  <section class="kpi-grid">
+    <div class="kpi-card">
+      <div class="kpi-label">
+        <span>热敏电阻 ADC</span>
+        <span id="adcHex" class="chip mono">0x----</span>
+      </div>
+      <div class="kpi-value-row">
+        <span id="adcDec" class="kpi-value mono" style="color:var(--cyan);">--</span>
+        <span id="adcDelta" class="mono"></span>
+      </div>
+      <div class="kpi-sub">12-bit 采样范围 0 ~ 4095</div>
+    </div>
+
+    <div class="kpi-card">
+      <div class="kpi-label">
+        <span>估算分压电压</span>
+        <span id="adcPct" class="mono" style="color:var(--dim);">--%</span>
+      </div>
+      <div class="kpi-value-row">
+        <span id="adcVolt" class="kpi-value mono">--</span>
+        <span class="mono" style="color:var(--muted);font-size:0.95rem;">V</span>
+      </div>
+      <div class="bar-track"><div id="voltBar" class="bar-fill"></div></div>
+    </div>
+
+    <div class="kpi-card">
+      <div class="kpi-label">
+        <span>节点 LED 状态</span>
+        <span id="nodeBadge" class="mono" style="color:var(--dim);">ID 0088</span>
+      </div>
+      <div class="led-row">
+        <div id="ledBulb" class="led-bulb"></div>
+        <div>
+          <div id="ledState" style="font-size:1.15rem;font-weight:700;">等待应答</div>
+          <div id="ledAckCode" class="mono" style="font-size:0.75rem;color:var(--muted);margin-top:2px;">ACK: --</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="kpi-card">
+      <div class="kpi-label">
+        <span>MQTT 吞吐统计</span>
+        <span id="lastSeen" class="mono" style="color:var(--dim);">--:--:--</span>
+      </div>
+      <div class="kpi-value-row">
+        <span id="pktTotal" class="kpi-value mono">0</span>
+        <span style="font-size:0.8rem;color:var(--muted);">帧</span>
+      </div>
+      <div class="kpi-sub mono">
+        <span style="color:var(--cyan);">↑ <b id="pktUp">0</b> 上行</span>
+        <span style="color:var(--amber);">↓ <b id="pktDn">0</b> 下行</span>
+      </div>
+    </div>
+  </section>
+
+  <section class="main-grid">
+    <div class="card">
+      <div class="card-head">
+        <div class="card-title">
+          实时 ADC 趋势波形
+          <small class="mono">gateway_to_remote</small>
+        </div>
+        <button class="seg-btn" onclick="resetChart()">重置波形</button>
+      </div>
+      <div class="chart-wrap">
+        <canvas id="chart"></canvas>
+        <div id="chartEmpty" class="chart-empty">等待 STM32 节点上报数据...</div>
+      </div>
+      <div class="chart-stats mono">
+        <div class="stat-item">最小值<strong id="statMin">--</strong></div>
+        <div class="stat-item">平均值<strong id="statAvg">--</strong></div>
+        <div class="stat-item">最大值<strong id="statMax">--</strong></div>
+        <div class="stat-item">窗口样本<strong id="statCnt">0 / 40</strong></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <div class="card-title">
+          远程指令下发
+          <small class="mono">remote_to_gateway</small>
+        </div>
+        <span class="chip mono">QoS 1</span>
+      </div>
+
+      <div class="field-row">
+        <label for="devId">目标节点短地址 (HEX)</label>
+        <input id="devId" class="id-input mono" value="0088" maxlength="8" />
+      </div>
+
+      <div class="action-grid">
+        <button class="act-btn act-on" onclick="sendCmd('01')">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M18.36 6.64a9 9 0 1 1-12.73 0"/><line x1="12" y1="2" x2="12" y2="12"/></svg>
+          开灯
+          <span class="code mono">CMD 01</span>
+        </button>
+        <button class="act-btn act-off" onclick="sendCmd('00')">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="12" r="9"/><line x1="9" y1="9" x2="15" y2="15"/><line x1="15" y1="9" x2="9" y2="15"/></svg>
+          关灯
+          <span class="code mono">CMD 00</span>
+        </button>
+        <button class="act-btn act-tog" onclick="sendCmd('02')">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>
+          翻转
+          <span class="code mono">CMD 02</span>
+        </button>
+      </div>
+
+      <div class="custom-group">
+        <input id="customMsg" class="hex-input mono" placeholder="自定义 HEX 载荷，如 61626364" onkeydown="if(event.key==='Enter')sendCustom()" />
+        <button class="send-btn" onclick="sendCustom()">发送</button>
+      </div>
+
+      <div id="cmdStatus" class="cmd-feedback mono">就绪：点击按钮或输入 HEX 回车下发</div>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="card-head">
+      <div class="card-title">实时 MQTT 报文流</div>
+      <div class="toolbar">
+        <button class="seg-btn active" data-filter="all" onclick="setFilter('all', this)">全部</button>
+        <button class="seg-btn" data-filter="up" onclick="setFilter('up', this)">仅上行</button>
+        <button class="seg-btn" data-filter="dn" onclick="setFilter('dn', this)">仅下行</button>
+        <button class="seg-btn" onclick="clearLogs()">清空</button>
+      </div>
+    </div>
+    <div id="logBox" class="log-box mono">
+      <div id="logEmpty" class="log-empty">暂无报文，启动网关后将在此实时显示上下行 JSON</div>
+    </div>
+  </section>
+</div>
+
+<script>
+const adcHistory = [];
+const allEvents = [];
+const MAX_POINTS = 40;
+let currentFilter = 'all';
+let upCount = 0, dnCount = 0, lastAdc = null;
+
+document.getElementById('otaLink').href = `http://${location.hostname || '127.0.0.1'}:8080`;
+
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
+}
+
+function formatPayload(raw) {
+  const esc = escapeHtml(raw);
+  return esc.replace(/&quot;([^&]+)&quot;\s*:/g, '<span class="hl-key">&quot;$1&quot;</span>:')
+            .replace(/:\s*&quot;([^&]*)&quot;/g, ': <span class="hl-val">&quot;$1&quot;</span>');
+}
+
+function drawChart() {
+  const canvas = document.getElementById('chart');
+  const emptyEl = document.getElementById('chartEmpty');
+  const dpr = window.devicePixelRatio || 1;
+  const w = canvas.clientWidth, h = canvas.clientHeight;
+  if (!w || !h) return;
+  canvas.width = w * dpr;
+  canvas.height = h * dpr;
+  const ctx = canvas.getContext('2d');
+  ctx.scale(dpr, dpr);
+  ctx.clearRect(0, 0, w, h);
+
+  const padL = 44, padR = 16, padT = 18, padB = 18;
+  const plotW = w - padL - padR, plotH = h - padT - padB;
+
+  if (adcHistory.length < 2) {
+    emptyEl.style.display = 'grid';
+    return;
+  }
+  emptyEl.style.display = 'none';
+
+  const rawMin = Math.min(...adcHistory);
+  const rawMax = Math.max(...adcHistory);
+  const avg = Math.round(adcHistory.reduce((a, b) => a + b, 0) / adcHistory.length);
+  document.getElementById('statMin').textContent = rawMin;
+  document.getElementById('statAvg').textContent = avg;
+  document.getElementById('statMax').textContent = rawMax;
+  document.getElementById('statCnt').textContent = `${adcHistory.length} / ${MAX_POINTS}`;
+
+  const padRange = Math.max((rawMax - rawMin) * 0.25, 12);
+  const min = Math.floor(rawMin - padRange);
+  const max = Math.ceil(rawMax + padRange);
+  const span = Math.max(max - min, 1);
+
+  // 虚线网格与 Y 轴刻度
+  ctx.strokeStyle = 'rgba(148, 163, 184, 0.12)';
+  ctx.fillStyle = '#64748b';
+  ctx.font = '11px ui-monospace, monospace';
+  ctx.lineWidth = 1;
+  ctx.setLineDash([3, 4]);
+  for (let i = 0; i <= 3; i++) {
+    const y = padT + (plotH / 3) * i;
+    const val = Math.round(max - (span / 3) * i);
+    ctx.beginPath();
+    ctx.moveTo(padL, y);
+    ctx.lineTo(w - padR, y);
+    ctx.stroke();
+    ctx.fillText(String(val), 6, y + 4);
+  }
+  ctx.setLineDash([]);
+
+  const pts = adcHistory.map((v, i) => ({
+    x: padL + (i / (Math.max(adcHistory.length - 1, 1))) * plotW,
+    y: padT + plotH - ((v - min) / span) * plotH
+  }));
+
+  // 面积渐变填充
+  const grad = ctx.createLinearGradient(0, padT, 0, padT + plotH);
+  grad.addColorStop(0, 'rgba(56, 189, 248, 0.28)');
+  grad.addColorStop(1, 'rgba(56, 189, 248, 0.0)');
+  ctx.beginPath();
+  ctx.moveTo(pts[0].x, padT + plotH);
+  pts.forEach(p => ctx.lineTo(p.x, p.y));
+  ctx.lineTo(pts[pts.length - 1].x, padT + plotH);
+  ctx.closePath();
+  ctx.fillStyle = grad;
+  ctx.fill();
+
+  // 折线主体
+  ctx.beginPath();
+  pts.forEach((p, i) => i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y));
+  ctx.strokeStyle = '#38bdf8';
+  ctx.lineWidth = 2.2;
+  ctx.lineJoin = 'round';
+  ctx.stroke();
+
+  // 最新采样点光晕
+  const last = pts[pts.length - 1];
+  ctx.beginPath();
+  ctx.arc(last.x, last.y, 6, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(56, 189, 248, 0.25)';
+  ctx.fill();
+  ctx.beginPath();
+  ctx.arc(last.x, last.y, 3, 0, Math.PI * 2);
+  ctx.fillStyle = '#e0f2fe';
+  ctx.fill();
+}
+
+function appendLogRow(ev) {
+  const isUp = ev.topic === 'gateway_to_remote';
+  if ((currentFilter === 'up' && !isUp) || (currentFilter === 'dn' && isUp)) return;
+  const box = document.getElementById('logBox');
+  const empty = document.getElementById('logEmpty');
+  if (empty) empty.remove();
+
+  const row = document.createElement('div');
+  row.className = `log-row ${isUp ? 'up' : 'dn'}`;
+  row.innerHTML = `<span class="log-ts">${escapeHtml(ev.ts)}</span>` +
+                  `<span class="dir-tag ${isUp ? 'dir-up' : 'dir-dn'}">${isUp ? '↑ G→R' : '↓ R→G'}</span>` +
+                  `<span class="log-payload">${formatPayload(ev.raw)}</span>`;
+  box.appendChild(row);
+  if (box.children.length > 160) box.removeChild(box.firstChild);
+  box.scrollTop = box.scrollHeight;
+}
+
+function renderAllLogs() {
+  const box = document.getElementById('logBox');
+  box.innerHTML = '';
+  const list = allEvents.filter(ev => {
+    const isUp = ev.topic === 'gateway_to_remote';
+    return currentFilter === 'all' || (currentFilter === 'up' && isUp) || (currentFilter === 'dn' && !isUp);
+  });
+  if (!list.length) {
+    box.innerHTML = '<div id="logEmpty" class="log-empty">当前筛选条件下暂无报文</div>';
+    return;
+  }
+  list.forEach(appendLogRow);
+}
+
+function handleEvent(ev) {
+  allEvents.push(ev);
+  if (allEvents.length > 200) allEvents.shift();
+
+  const isUp = ev.topic === 'gateway_to_remote';
+  if (isUp) upCount++; else dnCount++;
+  document.getElementById('pktUp').textContent = upCount;
+  document.getElementById('pktDn').textContent = dnCount;
+  document.getElementById('pktTotal').textContent = upCount + dnCount;
+  document.getElementById('lastSeen').textContent = ev.ts;
+
+  appendLogRow(ev);
+
+  if (isUp && ev.json && typeof ev.json.msg === 'string') {
+    if (ev.json.id) document.getElementById('nodeBadge').textContent = `ID ${ev.json.id}`;
+    const m = ev.json.msg.toUpperCase();
+    const bulb = document.getElementById('ledBulb');
+    const st = document.getElementById('ledState');
+    const ack = document.getElementById('ledAckCode');
+
+    if (m === 'AC01') {
+      bulb.className = 'led-bulb on'; st.textContent = '已开启'; ack.textContent = 'ACK: AC01';
+    } else if (m === 'AC00') {
+      bulb.className = 'led-bulb off'; st.textContent = '已关闭'; ack.textContent = 'ACK: AC00';
+    } else if (m === 'AC02') {
+      bulb.className = 'led-bulb tog'; st.textContent = '已翻转'; ack.textContent = 'ACK: AC02';
+    } else if (/^[0-9A-F]{4}$/.test(m)) {
+      const val = parseInt(m, 16);
+      const volt = (val / 4095) * 3.3;
+      const pct = Math.min(100, Math.max(0, (val / 4095) * 100));
+
+      document.getElementById('adcDec').textContent = val;
+      document.getElementById('adcHex').textContent = `0x${m}`;
+      document.getElementById('adcVolt').textContent = volt.toFixed(2);
+      document.getElementById('adcPct').textContent = `${pct.toFixed(0)}%`;
+      document.getElementById('voltBar').style.width = `${pct.toFixed(1)}%`;
+
+      const deltaEl = document.getElementById('adcDelta');
+      if (lastAdc !== null) {
+        const diff = val - lastAdc;
+        deltaEl.textContent = diff === 0 ? '±0' : (diff > 0 ? `+${diff}` : `${diff}`);
+        deltaEl.className = diff > 0 ? 'mono delta-up' : (diff < 0 ? 'mono delta-dn' : 'mono');
+      }
+      lastAdc = val;
+
+      adcHistory.push(val);
+      if (adcHistory.length > MAX_POINTS) adcHistory.shift();
+      drawChart();
+    }
+  }
+}
+
+async function sendCmd(msg) {
+  const id = document.getElementById('devId').value.trim() || '0088';
+  const statusEl = document.getElementById('cmdStatus');
+  try {
+    const res = await fetch('/api/cmd', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ conn_type: 1, id, msg })
+    });
+    const data = await res.json();
+    statusEl.textContent = data.ok ? `✓ 已下发: ${data.payload}` : '✕ 下发失败，请检查 Broker';
+    statusEl.style.color = data.ok ? '#86efac' : '#fda4af';
+  } catch {
+    statusEl.textContent = '✕ 请求失败，请确认 start.sh 正在运行';
+    statusEl.style.color = '#fda4af';
+  }
+}
+
+function sendCustom() {
+  const inp = document.getElementById('customMsg');
+  const v = inp.value.trim();
+  if (v) { sendCmd(v); inp.value = ''; }
+}
+
+function setFilter(f, btn) {
+  currentFilter = f;
+  document.querySelectorAll('[data-filter]').forEach(b => b.classList.remove('active'));
+  btn.classList.add('active');
+  renderAllLogs();
+}
+
+function clearLogs() {
+  allEvents.length = 0;
+  renderAllLogs();
+}
+
+function resetChart() {
+  adcHistory.length = 0;
+  lastAdc = null;
+  ['statMin','statAvg','statMax'].forEach(id => document.getElementById(id).textContent = '--');
+  document.getElementById('statCnt').textContent = `0 / ${MAX_POINTS}`;
+  drawChart();
+}
+
+function setConnState(cls, text) {
+  document.getElementById('wsBadge').className = `status-pill ${cls}`;
+  document.getElementById('wsText').textContent = text;
+}
+
+function connectWS() {
+  const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+  const ws = new WebSocket(`${proto}://${location.host}/ws`);
+  ws.onopen = () => setConnState('ok', '实时在线');
+  ws.onclose = () => {
+    setConnState('err', '连接断开，重连中...');
+    setTimeout(connectWS, 2000);
+  };
+  ws.onmessage = (e) => {
+    const data = JSON.parse(e.data);
+    if (data.type === 'init') {
+      if (data.mqtt_connected === false) setConnState('warn', 'WS 在线 · MQTT 未连');
+      data.history.forEach(handleEvent);
+    } else {
+      handleEvent(data);
+    }
+  };
+}
+
+window.addEventListener('resize', drawChart);
+connectWS();
+</script>
+</body>
+</html>

@@ -2,7 +2,6 @@
 #define __UTILS_H
 
 #include <stdint.h>
-#include <inttypes.h>
 
 /**
  * @brief 获取单调递增时间戳（毫秒，不受系统时间跳变影响）
@@ -19,8 +18,8 @@ int64_t utils_get_time_ms(void);
 char *utils_bytes_to_hex(const char *bytes, int len);
 
 /**
- * @brief 十六进制字符串转字节数组（调用方需 free 返回值）
- * @param hex     十六进制字符串（长度须为正偶数）
+ * @brief 十六进制字符串转字节数组（末尾自动补 '\0'，调用方需 free 返回值）
+ * @param hex     十六进制字符串（长度须为正偶数，支持大小写）
  * @param out_len 输出实际字节长度
  * @return 字节数组，失败返回 NULL
  */

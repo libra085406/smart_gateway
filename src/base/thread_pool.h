@@ -4,7 +4,7 @@
 /**
  * @brief 线程池任务回调函数指针类型
  * @param arg 传递给任务的参数指针
- * @return 任务执行结果（约定 0 为成功，非 0 为失败）
+ * @return 任务执行结果（约定 0 为成功，非 0 为失败；当前工作线程忽略该返回值）
  */
 typedef int (*PoolTaskFunc_t)(void *arg);
 

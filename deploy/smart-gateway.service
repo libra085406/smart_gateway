@@ -1,14 +1,21 @@
 [Unit]
 Description=SmartGateway IoT Service (ARM64)
-After=network-online.target
-Wants=network-online.target
+After=network-online.target bluetooth.target
+Wants=network-online.target bluetooth.target
 
 [Service]
 Type=forking
-# 每次启动前自动检测是否有校验通过的新固件：先备份旧版，再原子替换新版并加执行权限
-ExecStartPre=/bin/sh -c 'if [ -f /tmp/gateway.update ]; then [ -f /usr/local/bin/gateway ] && mv -f /usr/local/bin/gateway /usr/local/bin/gateway.old; mv -f /tmp/gateway.update /usr/local/bin/gateway && chmod +x /usr/local/bin/gateway; fi'
+# 自动创建并确保 /var/lib/smart_gateway 目录存在（与 config.h 的 ARM64 升级包路径对应）
+StateDirectory=smart_gateway
+
+# 可选：若想开机自动绑定 JDY-31 蓝牙串口，先用 command -v rfcomm 确认路径，再取消下一行注释
+# ExecStartPre=-/usr/bin/rfcomm bind 0 22:0C:18:0B:3C:FA 1
+
+# 每次启动前检测非空新固件：先拷到同目录 .new 并赋权，再备份 .old、同目录原子 mv 替换，最后删源包
+ExecStartPre=/bin/sh -c 'if [ -s /var/lib/smart_gateway/gateway.update ]; then cp -f /var/lib/smart_gateway/gateway.update /usr/local/bin/gateway.new && chmod +x /usr/local/bin/gateway.new && { [ ! -f /usr/local/bin/gateway ] || cp -f /usr/local/bin/gateway /usr/local/bin/gateway.old; } && mv -f /usr/local/bin/gateway.new /usr/local/bin/gateway && rm -f /var/lib/smart_gateway/gateway.update; fi'
+
 ExecStart=/usr/local/bin/gateway daemon
-# 停止服务时先向 daemon 主进程发 SIGTERM，让它按逻辑依次优雅关闭 app 和 ota 子进程
+# 停止服务时先向 daemon 主进程发 SIGTERM，让它依次优雅关闭 app 和 ota 子进程
 KillMode=mixed
 TimeoutStopSec=10
 Restart=on-failure

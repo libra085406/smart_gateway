@@ -85,7 +85,7 @@ char *http_client_get_json(const char *url)
     curl_easy_setopt(curl, CURLOPT_URL, url);
     curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, write_mem_cb);
     curl_easy_setopt(curl, CURLOPT_WRITEDATA, &mem);
-    curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L); // 允许自动跟随 301/302 重定向
+    curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L); // 允许自动跟随 3xx 重定向（如 301/302/307/308）
     curl_easy_setopt(curl, CURLOPT_FAILONERROR, 1L);    // HTTP 4xx/5xx（如 503 熔断）直接判失败
     curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 5L); // 建连超时 5 秒，防弱网死等
     curl_easy_setopt(curl, CURLOPT_TIMEOUT, 15L);       // 总请求超时 15 秒
@@ -112,7 +112,7 @@ int http_client_download(const char *url, const char *save_path)
         return -1;
     }
 
-    // 以二进制写模式创建本地文件，避免二进制固件被文本换行转换破坏
+    // 以二进制写模式创建本地文件（Linux 下与 "w" 等效，保留 b 兼容跨平台习惯）
     FILE *fp = fopen(save_path, "wb");
     if (!fp)
     {

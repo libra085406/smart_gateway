@@ -13,8 +13,7 @@
 
 #define BRIDGE_BUF_SIZE     1024 // 上/下行单个子缓冲区容量（字节）
 #define BRIDGE_WORKER_COUNT 5    // 线程池工作线程数
-#define WRITE_INTERVAL_MS   200  // JDY-24M 两次串口发送最小间隔（ms），防模块丢包
-
+#define WRITE_INTERVAL_MS   200  // 蓝牙/串口两次发送最小间隔（ms），防模块丢包（兼容 JDY-24M）
 static Device_t *g_device = NULL;
 
 // ----------------------------------- 上行链路（串口 -> MQTT） -----------------------------------
@@ -195,7 +194,7 @@ Device_t *device_bridge_init(const char *filename)
 
     dev->filename = filename;
     // 真实硬件节点(/dev/...)绝不自动创建普通文件，且加 O_NOCTTY 防止串口成为进程的控制终端
-    // 模拟路径(/tmp/...)则带 O_CREAT 自动创建，方便无硬件调试
+    // 其余模拟路径（如 ./gateway_serial、/tmp/...）则带 O_CREAT 自动创建，方便无硬件调试
     if (strncmp(filename, "/dev/", 5) == 0)
     {
         dev->fd = open(filename, O_RDWR | O_NOCTTY);
@@ -280,10 +279,10 @@ void device_bridge_close(void)
         return;
     }
 
-    // 1. 先断开 MQTT，停止接收新的下行消息并阻止新任务入队
+    // 1. 先断开 MQTT，停止接收新的下行消息并阻止新的下行任务入队
     mqtt_client_close();
 
-    // 2. 停止串口读线程（read 阻塞时由 pthread_cancel 唤醒取消点退出），断掉上行输入
+    // 2. 停止串口读线程（read/usleep 均为取消点，由 pthread_cancel 唤醒退出），断掉上行输入
     if (g_device->is_running)
     {
         g_device->is_running = 0;

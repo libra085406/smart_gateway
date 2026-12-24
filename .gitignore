@@ -28,7 +28,12 @@ compile_commands.json
 *.deb
 /sysroot/
 
-/tests
+# tests 目录仅保留测试源码与 Makefile，自动忽略所有编译出的临时测试程序和模拟文件
+/tests/*
+!/tests/*.c
+!/tests/*.h
+!/tests/*.sh
+!/tests/Makefile
 
 # Python 缓存与 OTA 控制台运行时产物
 __pycache__/

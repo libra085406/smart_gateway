@@ -116,7 +116,7 @@ int serial_port_flush(int fd)
 
 int serial_port_init(int fd, SerialBaud_t baud)
 {
-    // 必须先设原始模式，再配波特率/校验/停止位，防止 cfmakeraw 覆盖后续 c_cflag 参数
+    // 必须先设原始模式，再配波特率/校验/停止位，防止 cfmakeraw 覆盖 c_cflag 中的校验位/数据位设置
     if (serial_port_set_raw(fd) != 0 ||
         serial_port_set_baudrate(fd, baud) != 0 ||
         serial_port_set_parity(fd, SERIAL_PARITY_NONE) != 0 ||

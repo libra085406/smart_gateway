@@ -18,7 +18,7 @@
 /**
  * @brief 动态获取当前可执行文件的绝对路径
  * @note  通过读取内核伪文件 /proc/self/exe 符号链接，避免像原版一样写死路径，
- *        无论程序放在 ./build/gateway 还是 /usr/local/bin/gateway 都能准确自拉起
+ *        无论程序放在 build/arm64/gateway 还是 /usr/local/bin/gateway 都能准确自拉起
  */
 static void get_self_exe_path(char *buf, size_t size)
 {

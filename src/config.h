@@ -6,32 +6,37 @@
 #define GW_VERSION_MINOR        0
 #define GW_VERSION_PATCH        0
 
-/* 运行与升级文件路径（注意：/tmp 为内存盘，生产开启重启升级时需改到 /root 等持久化目录） */
-#define GW_LOG_FILE             "/tmp/gateway.log"
-#define GW_OTA_LOCAL_PATH       "/tmp/gateway.update"
-
 /* ============================================================================
- * 按目标架构自动区分默认环境（均可通过 Makefile 命令行 SERVER_IP= / DEV= 覆盖）
- *   - R76S (ARM64)       : 默认指向 R76S 固定 IP (192.168.10.168) + 无线蓝牙 /dev/rfcomm0
- *                          (若回宿舍把 MQTT/OTA 跑在电脑上，编译时传 SERVER_IP=<电脑IP> 即可)
- *   - 本机 Debian (x86_64): 默认指向本机 127.0.0.1 + USB-TTL /dev/ttyUSB0
+ * 按目标架构自动区分默认环境（SERVER_IP / DEV 可通过 Makefile 命令行覆盖）
+ *   - R76S (ARM64)        : 默认指向服务端 IP (192.168.10.100) + 无线蓝牙 /dev/rfcomm0
+ *                           升级包路径：/var/lib/smart_gateway/gateway.update（持久化目录）
+ *                           (若服务端 IP 变动，或改为 R76S 本机部署服务端，编译时传 SERVER_IP=<IP>)
+ *   - 本机 Debian (x86_64): 默认指向本机 127.0.0.1 + 无线蓝牙 /dev/rfcomm0
+ *                           升级包路径：/tmp/gateway.update（免 sudo 调试）
+ *                           (若改用 USB-TTL 或模拟文件，编译时传 DEV=/dev/ttyUSB0 等覆盖)
  * ============================================================================ */
+#define GW_LOG_FILE             "/tmp/gateway.log"
+
 #ifdef __aarch64__
+    /* R76S 生产/边缘环境：放到持久化目录，避免 /tmp 为 tmpfs 时重启丢失升级包 */
+    #define GW_OTA_LOCAL_PATH   "/var/lib/smart_gateway/gateway.update"
     #ifndef GW_SERVER_HOST
-        #define GW_SERVER_HOST      "192.168.10.168"
+        #define GW_SERVER_HOST  "192.168.10.100"
     #endif
     #ifndef GW_DEVICE_FILE
-        #define GW_DEVICE_FILE      "/dev/rfcomm0"
+        #define GW_DEVICE_FILE  "/dev/rfcomm0"
     #endif
-    #define GW_MQTT_CLIENT_ID       "smart_gateway_r76s"
+    #define GW_MQTT_CLIENT_ID   "smart_gateway_r76s"
 #else
+    /* 本机 x86_64 调试环境：放 /tmp 免 sudo 权限即可验证下载与 SHA1 校验 */
+    #define GW_OTA_LOCAL_PATH   "/tmp/gateway.update"
     #ifndef GW_SERVER_HOST
-        #define GW_SERVER_HOST      "127.0.0.1"
+        #define GW_SERVER_HOST  "127.0.0.1"
     #endif
     #ifndef GW_DEVICE_FILE
-        #define GW_DEVICE_FILE      "/dev/ttyUSB0"
+        #define GW_DEVICE_FILE  "/dev/rfcomm0"
     #endif
-    #define GW_MQTT_CLIENT_ID       "smart_gateway_x86"
+    #define GW_MQTT_CLIENT_ID   "smart_gateway_x86"
 #endif
 
 /* MQTT 服务端（自动拼接 GW_SERVER_HOST） */

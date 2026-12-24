@@ -12,7 +12,7 @@ char *msg_codec_bin_to_json(const char *bin, int bin_len);
 
 /**
  * @brief JSON 字符串转网关内部二进制帧
- * @param json    输入 JSON 字符串（需包含 conn_type、id、msg 字段）
+ * @param json    输入 JSON 字符串（需含数值型 conn_type，以及解码后 1~255 字节的十六进制字符串 id、msg）
  * @param out_bin 调用方提供的输出缓冲区
  * @param buf_len 输出缓冲区容量（字节）
  * @return 成功返回实际写入字节数，失败返回 -1
